@@ -1,6 +1,9 @@
 package db
 
-import pkg "CommandPost/goInternal/pkg/inAppExec"
+import (
+	pkg "CommandPost/goInternal/pkg/inAppExec"
+	"encoding/json"
+)
 
 type HistoryRecord struct {
 	ID        int    `json:"id"`
@@ -55,6 +58,7 @@ type Body struct {
 }
 
 type Environment struct {
+	ID           int               `json:"id"`
 	Name         string            `json:"name"`
 	BaseURL      string            `json:"base_url"`
 	AccessToken  string            `json:"access_token"`
@@ -69,11 +73,19 @@ type Environment struct {
 	Variables    map[string]string `json:"variables"`
 	CreatedAt    string            `json:"created_at"`
 	LastUsed     string            `json:"last_used"`
-	OAuth2Config string            `json:"oauth2_config"`
 }
 
 type DbQuery struct {
 	Query  string
 	Args   []any
 	Result chan error
+}
+
+type HistoryEntry struct {
+	Request  json.RawMessage `json:"request"`
+	Response json.RawMessage `json:"response"`
+}
+
+type HistoryExport struct {
+	History []HistoryEntry `json:"history"`
 }

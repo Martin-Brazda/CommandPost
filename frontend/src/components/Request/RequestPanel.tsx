@@ -25,7 +25,6 @@ export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: 
         { id: crypto.randomUUID(), key: '', value: '', enabled: true, isFile: false }
     ]);
 
-
     // Detailed state
     const [params, setParams] = useState<KeyValueItem[]>([
         { id: '1', key: '', value: '', enabled: true }
@@ -39,7 +38,6 @@ export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: 
     useEffect(() => {
         setUrl(endpoint.path);
         setMethod(endpoint.method);
-        // Reset state
         setParams([{ id: crypto.randomUUID(), key: '', value: '', enabled: true }]);
         setHeaders([{ id: crypto.randomUUID(), key: 'Content-Type', value: 'application/json', enabled: true }, { id: crypto.randomUUID(), key: '', value: '', enabled: true }]);
         setAuth({ type: 'none' });
@@ -47,14 +45,19 @@ export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: 
     }, [endpoint]);
 
     useEffect(() => {
-        // This is a one-way sync for now: Params -> URL
-        // In a full implementation, we would want 2-way sync
+        // this is a one-way sync for now: Params -> URL
+        // full implementation would want 2-way sync
 
         const currentUrl = url.split('?')[0];
 
         const queryParts = params
             .filter(p => p.enabled && p.key)
-            .map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`);
+            .map(p => {
+                const key = encodeURIComponent(p.key).replace(/%7B%7B/g, '{{').replace(/%7D%7D/g, '}}');
+                const value = encodeURIComponent(p.value).replace(/%7B%7B/g, '{{').replace(/%7D%7D/g, '}}');
+                return `${key}=${value}`;
+            });
+
 
         if (queryParts.length > 0) {
             const newUrl = `${currentUrl}?${queryParts.join('&')}`;
@@ -62,8 +65,15 @@ export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: 
                 setUrl(newUrl);
             }
         } else if (url.includes('?')) {
-            // If we have no params but URL has query, and just deleted them...
+            // If we have no params but URL has query, just delete them
             // checking if we *originated* this change prevents loops (React handles this mostly)
+            if (params.length > 0 && params[0].key === '') {
+                // only remove if we actually have empty params, otherwise validation logic
+            }
+            const newUrl = currentUrl;
+            if (newUrl !== url) {
+                setUrl(newUrl);
+            }
         }
     }, [params]);
 

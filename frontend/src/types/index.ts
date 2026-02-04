@@ -61,6 +61,7 @@ export interface AuthConfig {
     // Comprehensive OAuth2 fields
     oauth2Config?: {
         accessToken?: string;
+        refreshToken?: string;
         headerPrefix?: string;
         autoRefreshToken?: boolean;
         shareToken?: boolean;
@@ -79,6 +80,7 @@ export interface AuthConfig {
 }
 
 export interface Environment {
+    id: number;
     name: string;
     base_url: string;
     access_token: string;
@@ -94,5 +96,4 @@ export interface Environment {
     created_at: string;
     last_used: string;
     oauth2Config?: AuthConfig['oauth2Config'];
-    oauth2_config: string;
 }

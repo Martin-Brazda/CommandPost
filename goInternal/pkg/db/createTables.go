@@ -32,7 +32,7 @@ func CreateEnvironmentsTable(db *sql.DB) error {
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS environments (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT,
+			name TEXT UNIQUE,
 			base_url TEXT,
 			access_token TEXT,
 			refresh_token TEXT,
@@ -50,15 +50,6 @@ func CreateEnvironmentsTable(db *sql.DB) error {
 	`); err != nil {
 		return err
 	}
-
-	// Migrations for existing tables
-	db.Exec("ALTER TABLE environments ADD COLUMN auth_url TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN token_url TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN client_id TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN client_secret TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN redirect_uri TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN scope TEXT")
-	db.Exec("ALTER TABLE environments ADD COLUMN oauth2_config TEXT")
 
 	return nil
 }

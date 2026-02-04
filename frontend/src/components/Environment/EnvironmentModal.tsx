@@ -8,7 +8,7 @@ interface EnvironmentModalProps {
     isOpen: boolean;
     onClose: () => void;
     environments: Environment[];
-    onSave: (env: Environment) => Promise<void>;
+    onSave: (env: Environment) => Promise<Environment>;
     onDelete: (name: string) => Promise<void>;
 }
 
@@ -17,26 +17,40 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
     const [editEnv, setEditEnv] = useState<Environment | null>(null);
     const [activeTab, setActiveTab] = useState<'general' | 'auth' | 'variables'>('general');
 
+    const ensureAuthConfig = (env: Environment): Environment => {
+        if (env.oauth2Config) return env;
+        return {
+            ...env,
+            oauth2Config: {
+                accessToken: env.access_token || '',
+                refreshToken: env.refresh_token || '',
+                headerPrefix: 'Bearer',
+                autoRefreshToken: true,
+                shareToken: false,
+                grantType: 'authorization_code',
+                callbackUrl: env.redirect_uri || '',
+                authUrl: env.auth_url || '',
+                accessTokenUrl: env.token_url || '',
+                clientId: env.client_id || '',
+                clientSecret: env.client_secret || '',
+                scope: env.scope || '',
+                clientAuth: 'basic'
+            }
+        };
+    };
+
     useEffect(() => {
         if (isOpen && environments.length > 0 && !selectedEnv) {
-            setSelectedEnv(environments[0]);
-            setEditEnv(parseEnv(environments[0]));
+            const h = ensureAuthConfig(environments[0]);
+            setSelectedEnv(h);
+            setEditEnv(h);
         }
     }, [environments, isOpen, selectedEnv]);
 
-    const parseEnv = (env: Environment): Environment => {
-        if (env.oauth2_config) {
-            try {
-                return { ...env, oauth2Config: JSON.parse(env.oauth2_config) };
-            } catch (e) {
-                console.error("Failed to parse oauth2_config", e);
-            }
-        }
-        return env;
-    };
 
     const handleNew = () => {
         const newEnv: Environment = {
+            id: 0,
             name: "New Environment",
             base_url: "",
             access_token: "",
@@ -50,25 +64,24 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
             scope: "openid profile email",
             variables: {},
             created_at: new Date().toISOString(),
-            last_used: new Date().toISOString(),
-            oauth2_config: ""
+            last_used: new Date().toISOString()
         };
         setSelectedEnv(null);
         setEditEnv(newEnv);
     };
 
     const handleSelect = (env: Environment) => {
-        setSelectedEnv(env);
-        setEditEnv(parseEnv(env));
+        const h = ensureAuthConfig(env);
+        setSelectedEnv(h);
+        setEditEnv(h);
     };
 
     const handleSave = async () => {
         if (editEnv) {
             const envToSave = { ...editEnv };
             if (envToSave.oauth2Config) {
-                envToSave.oauth2_config = JSON.stringify(envToSave.oauth2Config);
-                // Also sync top-level fields for backward compatibility/backend logic
                 envToSave.access_token = envToSave.oauth2Config.accessToken || '';
+                envToSave.refresh_token = envToSave.oauth2Config.refreshToken || '';
                 envToSave.auth_url = envToSave.oauth2Config.authUrl || '';
                 envToSave.token_url = envToSave.oauth2Config.accessTokenUrl || '';
                 envToSave.client_id = envToSave.oauth2Config.clientId || '';
@@ -76,8 +89,10 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                 envToSave.redirect_uri = envToSave.oauth2Config.callbackUrl || '';
                 envToSave.scope = envToSave.oauth2Config.scope || '';
             }
-            await onSave(envToSave);
-            setSelectedEnv(envToSave);
+            const saved = await onSave(envToSave);
+            const hydrated = ensureAuthConfig(saved);
+            setSelectedEnv(hydrated);
+            setEditEnv(hydrated);
         }
     };
 
@@ -135,32 +150,51 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
         try {
             const result = await PerformOAuthFlow(editEnv);
-            // Sync new token back to oauth2Config
-            const parsedResult = parseEnv(result);
-            if (parsedResult.oauth2Config) {
-                parsedResult.oauth2Config.accessToken = result.access_token;
-            } else {
-                parsedResult.oauth2Config = {
-                    accessToken: result.access_token,
-                    headerPrefix: 'Bearer',
-                    autoRefreshToken: true,
-                    shareToken: false,
-                    grantType: 'authorization_code',
-                    callbackUrl: result.redirect_uri,
-                    clientId: result.client_id,
-                    clientSecret: result.client_secret,
-                    authUrl: result.auth_url,
-                    accessTokenUrl: result.token_url,
-                    scope: result.scope,
-                    clientAuth: 'basic'
-                };
+            // Hydrate the result to ensure oauth2Config is populated
+            const hydrated = ensureAuthConfig(result);
+
+            // Update the oauth2Config with the new tokens
+            if (hydrated.oauth2Config) {
+                hydrated.oauth2Config.accessToken = result.access_token;
+                hydrated.oauth2Config.refreshToken = result.refresh_token;
             }
-            setEditEnv(parsedResult);
+
+            setSelectedEnv(hydrated);
+            setEditEnv(hydrated);
             alert("Authentication successful!");
         } catch (err) {
             console.error("Auth error:", err);
             alert("Authentication failed: " + err);
         }
+    };
+
+    const handleAddVariable = () => {
+        if (!editEnv) return;
+        const newVariables = { ...editEnv.variables };
+        const baseName = "NEW_VARIABLE";
+        let name = baseName;
+        let counter = 1;
+        while (name in newVariables) {
+            name = `${baseName}_${counter}`;
+            counter++;
+        }
+        newVariables[name] = "";
+        setEditEnv({ ...editEnv, variables: newVariables });
+    };
+
+    const handleDeleteVariable = (key: string) => {
+        if (!editEnv) return;
+        const newVariables = { ...editEnv.variables };
+        delete newVariables[key];
+        setEditEnv({ ...editEnv, variables: newVariables });
+    };
+
+    const handleRenameVariable = (oldKey: string, newKey: string) => {
+        if (!editEnv || oldKey === newKey) return;
+        const newVariables = { ...editEnv.variables };
+        newVariables[newKey] = newVariables[oldKey];
+        delete newVariables[oldKey];
+        setEditEnv({ ...editEnv, variables: newVariables });
     };
 
     const isExpired = (expiresAt: string) => {
@@ -270,13 +304,15 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                                                     setEditEnv({
                                                         ...editEnv,
                                                         oauth2Config: config,
-                                                        // Sync back to top-level for immediate use in handleAuth
+                                                        // Sync back to top-level for immediate use in handleAuth/save
                                                         auth_url: config.authUrl || '',
                                                         token_url: config.accessTokenUrl || '',
                                                         client_id: config.clientId || '',
                                                         client_secret: config.clientSecret || '',
                                                         redirect_uri: config.callbackUrl || '',
-                                                        scope: config.scope || ''
+                                                        scope: config.scope || '',
+                                                        access_token: config.accessToken || '',
+                                                        refresh_token: config.refreshToken || ''
                                                     });
                                                 }}
                                                 onGetToken={handleAuth}
@@ -286,24 +322,52 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
                                     {activeTab === 'variables' && (
                                         <div className="variables-section">
-                                            <p className="text-muted mb-2">Custom environment variables</p>
-                                            <div className="form-group-stack">
-                                                {Object.entries(editEnv.variables).map(([key, value]) => (
-                                                    <div className="form-item" key={key}>
-                                                        <label>{key}</label>
-                                                        <input
-                                                            type="text"
-                                                            value={value}
-                                                            onChange={e => {
-                                                                const newVariables = { ...editEnv.variables };
-                                                                newVariables[key] = e.target.value;
-                                                                setEditEnv({ ...editEnv, variables: newVariables });
-                                                            }}
-                                                        />
+                                            <div className="section-header-row mb-4">
+                                                <p className="text-muted">Custom environment variables</p>
+                                                <button className="btn btn-secondary btn-sm" onClick={handleAddVariable}>
+                                                    <Plus size={14} /> Add Variable
+                                                </button>
+                                            </div>
+                                            <div className="variables-grid">
+                                                {Object.entries(editEnv.variables).map(([key, value], index) => (
+                                                    <div className="variable-row" key={index}>
+                                                        <div className="variable-key">
+                                                            <input
+                                                                type="text"
+                                                                className="variable-input"
+                                                                value={key}
+                                                                onChange={e => handleRenameVariable(key, e.target.value)}
+                                                                placeholder="Variable Key"
+                                                            />
+                                                        </div>
+                                                        <div className="variable-value">
+                                                            <input
+                                                                type="text"
+                                                                className="variable-input"
+                                                                value={value}
+                                                                onChange={e => {
+                                                                    const newVariables = { ...editEnv.variables };
+                                                                    newVariables[key] = e.target.value;
+                                                                    setEditEnv({ ...editEnv, variables: newVariables });
+                                                                }}
+                                                                placeholder="Value"
+                                                            />
+                                                        </div>
+                                                        <button
+                                                            className="btn-icon text-danger"
+                                                            onClick={() => handleDeleteVariable(key)}
+                                                            title="Delete Variable"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
                                                     </div>
                                                 ))}
+                                                {Object.keys(editEnv.variables).length === 0 && (
+                                                    <div className="empty-state-mini">
+                                                        <p className="text-muted">No variables defined</p>
+                                                    </div>
+                                                )}
                                             </div>
-
                                         </div>
                                     )}
                                 </div>

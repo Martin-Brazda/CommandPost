@@ -2,3 +2,10 @@ build/bin
 node_modules
 frontend/dist
 commandpost.db
+commandpost.db-wal
+commandpost.db-shm
+frontend/playwright-report
+frontend/test-results
+frontend/playwright.config.ts
+frontend/playwright-mcp.config.ts
+frontend/tests

@@ -47,6 +47,7 @@ export namespace db {
 		}
 	}
 	export class Environment {
+	    id: number;
 	    name: string;
 	    base_url: string;
 	    access_token: string;
@@ -61,7 +62,6 @@ export namespace db {
 	    variables: Record<string, string>;
 	    created_at: string;
 	    last_used: string;
-	    oauth2_config: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Environment(source);
@@ -69,6 +69,7 @@ export namespace db {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.base_url = source["base_url"];
 	        this.access_token = source["access_token"];
@@ -83,7 +84,6 @@ export namespace db {
 	        this.variables = source["variables"];
 	        this.created_at = source["created_at"];
 	        this.last_used = source["last_used"];
-	        this.oauth2_config = source["oauth2_config"];
 	    }
 	}
 	export class HistoryRecord {

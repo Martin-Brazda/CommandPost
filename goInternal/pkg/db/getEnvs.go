@@ -6,7 +6,7 @@ import (
 )
 
 func GetEnvironments(db *sql.DB) ([]Environment, error) {
-	rows, err := db.Query(`SELECT name, base_url, access_token, refresh_token, expires_at, auth_url, token_url, client_id, client_secret, redirect_uri, scope, variables, created_at, last_used, oauth2_config FROM environments`)
+	rows, err := db.Query(`SELECT id, name, base_url, access_token, refresh_token, expires_at, auth_url, token_url, client_id, client_secret, redirect_uri, scope, variables, created_at, last_used FROM environments`)
 	if err != nil {
 		return nil, err
 	}
@@ -17,6 +17,7 @@ func GetEnvironments(db *sql.DB) ([]Environment, error) {
 		var environment Environment
 		var variables []byte
 		if err := rows.Scan(
+			&environment.ID,
 			&environment.Name,
 			&environment.BaseURL,
 			&environment.AccessToken,
@@ -31,7 +32,6 @@ func GetEnvironments(db *sql.DB) ([]Environment, error) {
 			&variables,
 			&environment.CreatedAt,
 			&environment.LastUsed,
-			&environment.OAuth2Config,
 		); err != nil {
 			continue
 		}

@@ -7,7 +7,7 @@ interface EnvironmentSwitcherProps {
     environments: Environment[];
     activeEnv: Environment | null;
     onSelect: (env: Environment | null) => void;
-    onSave: (env: Environment) => Promise<void>;
+    onSave: (env: Environment) => Promise<Environment>;
     onDelete: (name: string) => Promise<void>;
 }
 

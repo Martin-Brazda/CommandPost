@@ -37,7 +37,7 @@ export function PerformOAuthFlow(arg1:db.Environment):Promise<db.Environment>;
 
 export function SaveCollection(arg1:string,arg2:Array<pkg.RequestData>):Promise<void>;
 
-export function SaveEnvironment(arg1:db.Environment):Promise<void>;
+export function SaveEnvironment(arg1:db.Environment):Promise<db.Environment>;
 
 export function SaveFileDialog(arg1:string,arg2:string,arg3:Array<frontend.FileFilter>):Promise<string>;
 

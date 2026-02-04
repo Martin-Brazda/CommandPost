@@ -17,13 +17,25 @@ export function OAuth2Panel({ config, onChange, onGetToken }: OAuth2PanelProps) 
                 <h3 className="auth-section-title">Current Token</h3>
 
                 <div className="form-group">
-                    <label>Token</label>
+                    <label>Access Token</label>
                     <div className="input-group">
                         <input
                             type="text"
                             placeholder="No token available"
                             value={config.accessToken || ''}
                             onChange={(e) => updateConfig({ accessToken: e.target.value })}
+                        />
+                    </div>
+                </div>
+
+                <div className="form-group">
+                    <label>Refresh Token</label>
+                    <div className="input-group">
+                        <input
+                            type="text"
+                            placeholder="No refresh token available"
+                            value={config.refreshToken || ''}
+                            onChange={(e) => updateConfig({ refreshToken: e.target.value })}
                         />
                     </div>
                 </div>

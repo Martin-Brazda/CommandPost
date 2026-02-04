@@ -7,7 +7,6 @@ import (
 	"CommandPost/goInternal/pkg/oauth"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
@@ -189,8 +188,8 @@ func (a *App) GetEnvironments() ([]db.Environment, error) {
 	return environments, nil
 }
 
-func (a *App) SaveEnvironment(env db.Environment) error {
-	return db.SaveEnvironment(a.dbChan, env)
+func (a *App) SaveEnvironment(env db.Environment) (db.Environment, error) {
+	return db.SaveEnvironment(a.db, a.dbChan, env)
 }
 
 func (a *App) DeleteEnvironment(name string) error {
@@ -240,19 +239,10 @@ func (a *App) PerformOAuthFlow(env db.Environment) (db.Environment, error) {
 		updatedEnv.ExpiresAt = expiry.Format(time.RFC3339)
 	}
 
-	if updatedEnv.OAuth2Config != "" {
-		var config map[string]any
-		if err := json.Unmarshal([]byte(updatedEnv.OAuth2Config), &config); err == nil {
-			config["accessToken"] = accessToken
-			if data, err := json.Marshal(config); err == nil {
-				updatedEnv.OAuth2Config = string(data)
-			}
-		}
-	}
-
-	if err := a.SaveEnvironment(updatedEnv); err != nil {
+	finalEnv, err := a.SaveEnvironment(updatedEnv)
+	if err != nil {
 		return updatedEnv, fmt.Errorf("failed to save tokens: %w", err)
 	}
 
-	return updatedEnv, nil
+	return finalEnv, nil
 }

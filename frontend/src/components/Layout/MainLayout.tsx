@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Sidebar } from "../Sidebar/Sidebar";
-import { EndpointDef, RequestData, ResponseData, SpecDetails } from "../../types";
+import { EndpointDef, RequestData, ResponseData } from "../../types";
 import { Archive } from "lucide-react";
 import { RequestPanel } from "../Request/RequestPanel";
 import { ResponsePanel } from "../Response/ResponsePanel";
@@ -66,12 +66,15 @@ export function MainLayout() {
         }
     };
 
-    const handleSaveEnvironment = async (env: Environment) => {
+    const handleSaveEnvironment = async (env: Environment): Promise<Environment> => {
         try {
-            await SaveEnvironment(env);
+            const saved = await SaveEnvironment(env) as unknown as Environment;
             await loadEnvironmentsFromDB();
+            if (activeEnv?.name === saved.name) setActiveEnv(saved);
+            return saved;
         } catch (err) {
             console.error("Failed to save environment:", err);
+            throw err;
         }
     };
 
@@ -123,6 +126,21 @@ export function MainLayout() {
                 const cleanPath = req.url.startsWith('/') ? req.url : '/' + req.url;
                 req.url = cleanBase + cleanPath;
             }
+
+            if (activeEnv?.variables) {
+                req.url = req.url.replace(/\{\{([^}]+)\}\}/g, (match, key) => {
+                    return activeEnv.variables[key] || match;
+                });
+
+                req.body = req.body.replace(/\{\{([^}]+)\}\}/g, (match, key) => {
+                    return activeEnv.variables[key] || match;
+                });
+            }
+
+
+
+            console.log("Request Data:", req);
+
             const backendReq = { ...req }
             const res = await ExecuteRequest(backendReq as any);
             setResponse(res);
