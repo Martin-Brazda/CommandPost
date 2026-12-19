@@ -7,11 +7,12 @@ toolchain go1.24.4
 require (
 	github.com/getkin/kin-openapi v0.133.0
 	github.com/spf13/cobra v1.8.0
-	github.com/wailsapp/wails/v2 v2.11.0
+	github.com/wailsapp/wails/v2 v2.12.0
 	modernc.org/sqlite v1.44.3
 )
 
 require (
+	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
 	github.com/bep/debounce v1.2.1 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect

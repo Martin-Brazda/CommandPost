@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 	"net/url"
+	"sort"
 
 	"github.com/getkin/kin-openapi/openapi3"
 )
@@ -65,15 +66,24 @@ func (g *Generator) Generate(specPath, outputDir string, moduleName string) erro
 	}
 
 	tagToCmds := make(map[string][]CommandInfo)
-	for path, pathItem := range doc.Paths.Map() {
-		ops := map[string]*openapi3.Operation{
-			"get":    pathItem.Get,
-			"post":   pathItem.Post,
-			"put":    pathItem.Put,
-			"delete": pathItem.Delete,
+	// Sorted paths and a fixed method order keep generated output identical between runs.
+	paths := doc.Paths.InMatchingOrder()
+	sort.Strings(paths)
+	for _, path := range paths {
+		pathItem := doc.Paths.Value(path)
+		if pathItem == nil {
+			continue
+		}
+		ops := []struct {
+			method string
+			op     *openapi3.Operation
+		}{
+			{"get", pathItem.Get}, {"post", pathItem.Post}, {"put", pathItem.Put}, {"patch", pathItem.Patch},
+			{"delete", pathItem.Delete}, {"head", pathItem.Head}, {"options", pathItem.Options},
 		}
 
-		for method, op := range ops {
+		for _, o := range ops {
+			method, op := o.method, o.op
 			if op == nil {
 				continue
 			}

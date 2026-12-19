@@ -4,6 +4,8 @@ export interface EndpointDef {
     summary: string;
     description: string;
     tags: string[];
+    /** Set when opening a saved or history request, so headers and body are restored too. */
+    request?: RequestData;
 }
 
 export interface SpecDetails {
@@ -87,6 +89,7 @@ export interface Environment {
     refresh_token: string;
     expires_at: string;
     auth_url: string;
+    token_name: string;
     token_url: string;
     client_id: string;
     client_secret: string;

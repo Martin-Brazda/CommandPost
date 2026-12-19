@@ -1,0 +1,64 @@
+openapi: 3.0.3
+info: {title: Test API, version: "1.0"}
+servers: [{url: "https://api.example.com/v1"}]
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+    apiKey: {type: apiKey, in: header, name: X-API-Key}
+  schemas:
+    Pet:
+      type: object
+      required: [name]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        tags: {type: array, items: {type: string}}
+        owner: {type: object, properties: {email: {type: string}}}
+security: [{bearerAuth: []}]
+paths:
+  /pets:
+    get:
+      tags: [pets]
+      summary: 'List "all" pets \ fast'
+      parameters:
+        - {name: limit, in: query, schema: {type: integer}}
+        - {name: sort-by, in: query, schema: {type: string, enum: [name, id]}}
+        - {name: X-Request-Id, in: header, schema: {type: string}}
+      responses: {"200": {description: ok}}
+    post:
+      tags: [pets]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Pet"}}}
+      responses: {"201": {description: created}}
+  /pets/{petId}:
+    get:
+      tags: [pets]
+      parameters: [{name: petId, in: path, required: true, schema: {type: integer}}]
+      responses: {"200": {description: ok}}
+    patch:
+      tags: [pets]
+      parameters: [{name: petId, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        content: {application/json: {schema: {$ref: "#/components/schemas/Pet"}}}
+      responses: {"200": {description: ok}}
+    delete:
+      tags: [pets]
+      security: [{apiKey: []}]
+      parameters: [{name: petId, in: path, required: true, schema: {type: integer}}]
+      responses: {"204": {description: gone}}
+  /store/inventory:
+    get:
+      tags: [Store Admin]
+      responses: {"200": {description: ok}}
+  /health:
+    get:
+      security: []
+      responses: {"200": {description: ok}}
+  /2fa/codes/{code-id}:
+    put:
+      tags: ["2FA"]
+      parameters: [{name: code-id, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {otp: {type: string}}}}}
+      responses: {"200": {description: ok}}

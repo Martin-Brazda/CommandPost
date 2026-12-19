@@ -4,8 +4,11 @@ import (
 	"database/sql"
 )
 
+// HistoryLimit caps how many recent requests the sidebar loads. Export reads the full table.
+const HistoryLimit = 200
+
 func LoadHistory(db *sql.DB) ([]HistoryRecord, error) {
-	rows, err := db.Query("SELECT id, request, response, timestamp FROM history ORDER BY id DESC LIMIT 15")
+	rows, err := db.Query("SELECT id, request, response, timestamp FROM history ORDER BY id DESC LIMIT ?", HistoryLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -19,5 +22,5 @@ func LoadHistory(db *sql.DB) ([]HistoryRecord, error) {
 		}
 		history = append(history, record)
 	}
-	return history, nil
+	return history, rows.Err()
 }

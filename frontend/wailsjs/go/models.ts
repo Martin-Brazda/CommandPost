@@ -54,6 +54,7 @@ export namespace db {
 	    refresh_token: string;
 	    expires_at: string;
 	    auth_url: string;
+	    token_name: string;
 	    token_url: string;
 	    client_id: string;
 	    client_secret: string;
@@ -76,6 +77,7 @@ export namespace db {
 	        this.refresh_token = source["refresh_token"];
 	        this.expires_at = source["expires_at"];
 	        this.auth_url = source["auth_url"];
+	        this.token_name = source["token_name"];
 	        this.token_url = source["token_url"];
 	        this.client_id = source["client_id"];
 	        this.client_secret = source["client_secret"];

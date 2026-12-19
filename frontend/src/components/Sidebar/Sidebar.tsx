@@ -1,14 +1,41 @@
-import { EndpointDef, Collection } from "../../types";
-import { Folder, FileText, ChevronRight, ChevronDown, History, Clock, Trash2, Database, Globe, FileUp, Download } from "lucide-react";
-import { useState } from "react";
+import { EndpointDef, Collection, RequestData } from "../../types";
+import { Folder, ChevronRight, ChevronDown, History, Trash2, Database, Globe, FileUp, Download, Plus, Loader2, Search, X } from "lucide-react";
+import { useState, KeyboardEvent } from "react";
+
+export interface HistoryEntry {
+    id: number;
+    method: string;
+    url: string;
+    status: number;
+    time: string;
+    request?: RequestData;
+}
+
+/** Makes a div behave like a button for keyboard users. */
+const pressable = (action: () => void) => ({
+    role: "button",
+    tabIndex: 0,
+    onClick: action,
+    onKeyDown: (e: KeyboardEvent) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            action();
+        }
+    },
+});
+
+const statusClass = (status: number) => (status === 0 ? "neutral" : status < 400 ? "success" : "error");
 
 interface SidebarProps {
     endpoints: EndpointDef[];
     collections?: Collection[];
-    historyItems?: any[];
+    historyItems?: HistoryEntry[];
     onSelect: (endpoint: EndpointDef) => void;
     activeEndpoint: EndpointDef | null;
     onLoadSpec: (path: string) => void;
+    specLoading?: boolean;
+    onNewRequest?: () => void;
     onDeleteCollection?: (name: string) => void;
     onImportCollection?: () => void;
     onExportCollection?: (name: string) => void;
@@ -19,10 +46,12 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-    endpoints,
+    endpoints = [],
     onSelect,
     activeEndpoint,
     onLoadSpec,
+    specLoading,
+    onNewRequest,
     onDeleteCollection,
     onImportCollection,
     onExportCollection,
@@ -36,24 +65,24 @@ export function Sidebar({
     const [activeTab, setActiveTab] = useState<'collections' | 'history'>('collections');
     const [expandedTags, setExpandedTags] = useState<Record<string, boolean>>({});
     const [searchTerm, setSearchTerm] = useState("");
+    const [specPath, setSpecPath] = useState("");
+    const term = searchTerm.trim().toLowerCase();
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key === 'Enter') {
-            onLoadSpec((e.target as HTMLInputElement).value);
-        }
-    };
-
-    const toggleTag = (tag: string) => {
-        setExpandedTags(prev => ({ ...prev, [tag]: !prev[tag] }));
+    const toggleTag = (tag: string, prefix: 'col_' | 'tag_') => {
+        const key = prefix + tag;
+        setExpandedTags(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
     const filteredEndpoints = endpoints.filter(ep =>
-        ep.path.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (ep.summary && ep.summary.toLowerCase().includes(searchTerm.toLowerCase()))
+        ep.path?.toLowerCase().includes(term) ||
+        ep.summary?.toLowerCase().includes(term) ||
+        ep.method?.toLowerCase() === term
     );
+    // While searching, show every match instead of making the user open each group.
+    const isOpen = (key: string) => !!term || !!expandedTags[key];
 
     const grouped = filteredEndpoints.reduce((acc, ep) => {
-        const tag = ep.tags[0] || "Default";
+        const tag = ep.tags?.[0] || "Default";
         if (!acc[tag]) acc[tag] = [];
         acc[tag].push(ep);
         return acc;
@@ -61,57 +90,95 @@ export function Sidebar({
 
     const filteredCollections = collections.map(col => ({
         ...col,
-        requests: col.requests.filter(req =>
-            req.url.toLowerCase().includes(searchTerm.toLowerCase())
-        )
-    })).filter(col => col.requests.length > 0 || col.name.toLowerCase().includes(searchTerm.toLowerCase()));
+        requests: col.name?.toLowerCase().includes(term)
+            ? col.requests
+            : col.requests.filter(req => req.url?.toLowerCase().includes(term))
+    })).filter(col => !term || col.requests.length > 0);
+
+    const filteredHistory = historyItems.filter(h =>
+        !term || h.url.toLowerCase().includes(term) || h.method.toLowerCase() === term || String(h.status) === term
+    );
 
     return (
         <div className="sidebar" style={{ width: width ? `${width}px` : undefined }}>
             <div className="sidebar-search-area">
-                <input
-                    type="text"
-                    className="sidebar-input"
-                    placeholder="Path to OpenAPI Spec (Enter)"
-                    onKeyDown={handleKeyDown}
-                />
-                <div className="search-input-wrapper">
+                <form
+                    className="spec-form"
+                    onSubmit={e => { e.preventDefault(); onLoadSpec(specPath); }}
+                >
                     <input
                         type="text"
                         className="sidebar-input"
-                        placeholder="Search endpoints..."
+                        placeholder="OpenAPI spec path or URL"
+                        aria-label="OpenAPI spec path or URL"
+                        value={specPath}
+                        onChange={e => setSpecPath(e.target.value)}
+                        spellCheck={false}
+                    />
+                    <button type="submit" className="btn btn-secondary sm" disabled={specLoading || !specPath.trim()}>
+                        {specLoading ? <Loader2 size={14} className="spin" /> : "Load"}
+                    </button>
+                </form>
+                <div className="search-input-wrapper">
+                    <Search size={13} className="search-icon" />
+                    <input
+                        type="text"
+                        className="sidebar-input with-icon"
+                        placeholder={activeTab === 'history' ? "Filter history…" : "Filter endpoints and collections…"}
+                        aria-label="Filter"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
+                        onKeyDown={e => { if (e.key === "Escape") setSearchTerm(""); }}
                     />
                     {searchTerm && (
-                        <span
+                        <button
+                            type="button"
                             className="search-clear-btn"
+                            aria-label="Clear filter"
                             onClick={() => setSearchTerm("")}
-                        >✕</span>
+                        ><X size={12} /></button>
                     )}
                 </div>
+                {onNewRequest && (
+                    <button type="button" className="btn btn-primary sm new-request-btn" onClick={onNewRequest}>
+                        <Plus size={14} /> New request
+                    </button>
+                )}
             </div>
             <div className="sidebar-tabs">
                 <div
                     className={`sidebar-tab ${activeTab === 'collections' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('collections')}
+                    {...pressable(() => setActiveTab('collections'))}
                 >
                     <Folder size={16} /> Collections
                 </div>
                 <div
                     className={`sidebar-tab ${activeTab === 'history' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('history')}
+                    {...pressable(() => setActiveTab('history'))}
                 >
                     <History size={16} /> History
+                    {historyItems.length > 0 && <span className="count-badge">{historyItems.length}</span>}
                 </div>
             </div>
 
             <div className="sidebar-content">
                 {activeTab === 'collections' ? (
                     <>
-                        {Object.keys(grouped).length === 0 && collections.length === 0 && (
+                        {Object.keys(grouped).length === 0 && filteredCollections.length === 0 && (
                             <div className="empty-sidebar">
-                                <span>No entries found</span>
+                                {term ? (
+                                    <span>Nothing matches “{searchTerm}”</span>
+                                ) : (
+                                    <>
+                                        <span>No endpoints or collections yet</span>
+                                        <span className="empty-hint">Load an OpenAPI spec above, or import a Postman collection.</span>
+                                        {onImportCollection && (
+                                            <button className="btn-text sm" onClick={onImportCollection}>
+                                                <FileUp size={12} /> Import collection
+                                            </button>
+                                        )}
+                                    </>
+                                )}
                             </div>
                         )}
 
@@ -137,9 +204,9 @@ export function Sidebar({
                                 </div>
                                 {filteredCollections.map(col => (
                                     <div key={col.name} className="collection-card">
-                                        <div className="collection-header" onClick={() => toggleTag(col.name)}>
+                                        <div className="collection-header" aria-expanded={isOpen(`col_${col.name}`)} {...pressable(() => toggleTag(col.name, 'col_'))}>
                                             <div className="collection-info">
-                                                {expandedTags[col.name] ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                                {isOpen(`col_${col.name}`) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                 <span>{col.name}</span>
                                             </div>
                                             <div className="collection-actions">
@@ -172,19 +239,23 @@ export function Sidebar({
                                                 )}
                                             </div>
                                         </div>
-                                        {expandedTags[col.name] && (
+                                        {isOpen(`col_${col.name}`) && (
                                             <div className="collection-requests">
                                                 {col.requests.map((req, i) => (
-                                                    <div key={i} className="collection-item" onClick={() => {
-                                                        onSelect({
+                                                    <div
+                                                        key={i}
+                                                        className={`collection-item ${activeEndpoint?.request === req ? 'active' : ''}`}
+                                                        title={req.url}
+                                                        {...pressable(() => onSelect({
                                                             method: req.method,
                                                             path: req.url,
-                                                            summary: `Saved Request ${i + 1}`,
+                                                            summary: `${col.name} › ${req.method} ${req.url.replace(/^https?:\/\/[^/]+/, '') || req.url}`,
                                                             description: '',
-                                                            tags: [col.name]
-                                                        });
-                                                    }}>
-                                                        <span className={`method-badge ${req.method.toLowerCase()}`}>{req.method}</span>
+                                                            tags: [col.name],
+                                                            request: req,
+                                                        }))}
+                                                    >
+                                                        <span className={`method-badge ${req.method?.toLowerCase() || 'get'}`}>{req.method || 'GET'}</span>
                                                         <span className="req-url">{req.url}</span>
                                                     </div>
                                                 ))}
@@ -208,22 +279,24 @@ export function Sidebar({
                                     <div key={tag} className="tag-group">
                                         <div
                                             className="tag-header"
-                                            onClick={() => toggleTag(tag)}
+                                            aria-expanded={isOpen(`tag_${tag}`)}
+                                            {...pressable(() => toggleTag(tag, 'tag_'))}
                                         >
-                                            {expandedTags[tag] ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                            {isOpen(`tag_${tag}`) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                             <Folder size={14} className="icon" />
                                             <span>{tag}</span>
                                             <span className="count-badge">{eps.length}</span>
                                         </div>
-                                        {expandedTags[tag] && (
+                                        {isOpen(`tag_${tag}`) && (
                                             <div className="tag-items">
                                                 {eps.map((ep) => (
                                                     <div
                                                         key={ep.method + ep.path}
                                                         className={`sidebar-item ${activeEndpoint === ep ? 'active' : ''}`}
-                                                        onClick={() => onSelect(ep)}
+                                                        title={`${ep.method} ${ep.path}`}
+                                                        {...pressable(() => onSelect(ep))}
                                                     >
-                                                        <span className={`method-badge ${ep.method.toLowerCase()}`}>{ep.method}</span>
+                                                        <span className={`method-badge ${ep.method?.toLowerCase() || 'get'}`}>{ep.method || 'GET'}</span>
                                                         <span className={`summary ${!ep.summary ? 'path-fallback' : ''}`}>
                                                             {ep.summary || ep.path}
                                                         </span>
@@ -240,7 +313,9 @@ export function Sidebar({
                     <div className="history-list">
                         <div className="history-header-actions">
                             <div className="history-info">
-                                <span className="history-count">{historyItems.length} items</span>
+                                <span className="history-count">
+                                    {term ? `${filteredHistory.length} of ${historyItems.length}` : historyItems.length} {historyItems.length === 1 ? 'request' : 'requests'}
+                                </span>
                                 {onExportHistory && historyItems.length > 0 && (
                                     <button
                                         className="btn-icon sm"
@@ -261,21 +336,26 @@ export function Sidebar({
                                 </button>
                             )}
                         </div>
-                        {historyItems.length === 0 && (
+                        {filteredHistory.length === 0 && (
                             <div className="empty-sidebar">
-                                <span>No history yet</span>
+                                <span>{term ? `Nothing matches “${searchTerm}”` : "No history yet"}</span>
+                                {!term && <span className="empty-hint">Requests you send appear here.</span>}
                             </div>
                         )}
-                        {historyItems.map((item) => (
-                            <div key={item.id} className="history-item" onClick={() => {
-                                onSelect({
+                        {filteredHistory.map((item) => (
+                            <div
+                                key={item.id}
+                                className={`history-item ${item.request && activeEndpoint?.request === item.request ? 'active' : ''}`}
+                                title={item.url}
+                                {...pressable(() => onSelect({
                                     method: item.method,
                                     path: item.url,
-                                    summary: 'History Item',
+                                    summary: `${item.method} ${item.url.replace(/^https?:\/\/[^/]+/, '') || item.url}`,
                                     description: '',
-                                    tags: ['History']
-                                });
-                            }}>
+                                    tags: ['History'],
+                                    request: item.request,
+                                }))}
+                            >
                                 <button
                                     className="btn-icon danger sm"
                                     onClick={(e) => {
@@ -289,19 +369,18 @@ export function Sidebar({
                                     <Trash2 size={12} />
                                 </button>
                                 <div className="history-main">
-                                    <span className={`method-badge ${item.method.toLowerCase()}`}>{item.method}</span>
+                                    <span className={`method-badge ${item.method?.toLowerCase() || 'get'}`}>{item.method || 'GET'}</span>
                                     <span className="url-text">{item.url}</span>
                                 </div>
                                 <div className="history-meta">
-                                    <span className={`status-code ${item.status < 300 ? 'success' : 'error'}`}>{item.status}</span>
+                                    <span className={`status-code ${statusClass(item.status)}`}>{item.status || 'ERR'}</span>
                                     <span className="time-text">{item.time}</span>
                                 </div>
                             </div>
                         ))}
                     </div>
-                )
-                }
-            </div >
-        </div >
+                )}
+            </div>
+        </div>
     );
 }

@@ -4,6 +4,7 @@ import (
 	pkg "CommandPost/goInternal/pkg/inAppExec"
 	"encoding/json"
 	"log"
+	"net/url"
 	"os"
 )
 
@@ -23,8 +24,6 @@ func ImportCollections(dbChan chan<- DbQuery, path string) (*PostmanCollection, 
 	}
 	return &collection, nil
 }
-
-// {"method":"GET","url":"","headers":{"Content-Type":"application/json"},"body":"{}","formData":{},"timeout":5000}
 
 func SaveImportedCollections(dbChan chan<- DbQuery, collection *PostmanCollection) error {
 	var allRequests []pkg.RequestData
@@ -52,19 +51,7 @@ func SaveImportedCollections(dbChan chan<- DbQuery, collection *PostmanCollectio
 func collectRequests(items []Item, allRequests *[]pkg.RequestData) {
 	for _, item := range items {
 		if item.Request != nil {
-			var body string
-			if item.Request.Body != nil {
-				body = item.Request.Body.Raw
-			}
-
-			reqData := pkg.RequestData{
-				Method:  item.Request.Method,
-				URL:     item.Request.URL.Raw,
-				Headers: headersToMap(item.Request.Header),
-				Body:    body,
-				Timeout: 5000,
-			}
-			*allRequests = append(*allRequests, reqData)
+			*allRequests = append(*allRequests, toRequestData(item.Request))
 		}
 
 		if len(item.Item) > 0 {
@@ -73,10 +60,65 @@ func collectRequests(items []Item, allRequests *[]pkg.RequestData) {
 	}
 }
 
+func toRequestData(r *Request) pkg.RequestData {
+	method := r.Method
+	if method == "" {
+		method = "GET"
+	}
+	req := pkg.RequestData{
+		Method:  method,
+		URL:     r.URL.Raw,
+		Headers: headersToMap(r.Header),
+		Timeout: pkg.DefaultTimeoutMs,
+	}
+	if r.Body == nil {
+		return req
+	}
+	switch r.Body.Mode {
+	case "urlencoded":
+		form := url.Values{}
+		for _, kv := range r.Body.URLEncoded {
+			if !kv.Disabled {
+				form.Add(kv.Key, kv.Value)
+			}
+		}
+		req.Body = form.Encode()
+		if _, ok := req.Headers["Content-Type"]; !ok {
+			req.Headers["Content-Type"] = "application/x-www-form-urlencoded"
+		}
+	case "formdata":
+		req.FormData = map[string]pkg.FormDataPart{}
+		for _, kv := range r.Body.FormData {
+			if kv.Disabled {
+				continue
+			}
+			if kv.Type == "file" {
+				src := ""
+				switch v := kv.Src.(type) {
+				case string:
+					src = v
+				case []any:
+					if len(v) > 0 {
+						src, _ = v[0].(string)
+					}
+				}
+				req.FormData[kv.Key] = pkg.FormDataPart{Value: src, IsFile: true}
+			} else {
+				req.FormData[kv.Key] = pkg.FormDataPart{Value: kv.Value}
+			}
+		}
+	default:
+		req.Body = r.Body.Raw
+	}
+	return req
+}
+
 func headersToMap(headers []KV) map[string]string {
 	headerMap := make(map[string]string)
 	for _, header := range headers {
-		headerMap[header.Key] = header.Value
+		if !header.Disabled {
+			headerMap[header.Key] = header.Value
+		}
 	}
 	return headerMap
 }

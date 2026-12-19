@@ -1,91 +1,127 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { EndpointDef, RequestData, KeyValueItem, AuthConfig, FormDataPart } from "../../types";
 import { Send, Save } from "lucide-react";
-import { KeyValueEditor } from "./KeyValueEditor";
+import { KeyValueEditor, newRow } from "./KeyValueEditor";
 import { AuthPanel } from "./AuthPanel";
 import { CLIPreview } from "../CLI/CLIPreview";
+import { useFeedback } from "../ui/Feedback";
 
 interface RequestPanelProps {
     endpoint: EndpointDef;
+    loading?: boolean;
     onSend: (data: RequestData) => void;
     onSave?: (data: RequestData, collectionName: string) => void;
     onShowGenerateModal?: () => void;
 }
 
-export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: RequestPanelProps) {
+type BodyType = "raw" | "form-data" | "x-www-form-urlencoded";
+
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const REQUEST_TIMEOUT_MS = 30000;
+const URLENCODED = "application/x-www-form-urlencoded";
+
+// encodeURIComponent, but keep {{env}} placeholders readable and substitutable.
+const encodeKeepVars = (s: string) =>
+    encodeURIComponent(s).replace(/%7B%7B/g, "{{").replace(/%7D%7D/g, "}}");
+
+const safeDecode = (s: string) => {
+    try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; }
+};
+
+function parsePairs(query: string): KeyValueItem[] {
+    const rows = query
+        .split("&")
+        .filter(Boolean)
+        .map(part => {
+            const eq = part.indexOf("=");
+            const key = eq === -1 ? part : part.slice(0, eq);
+            const value = eq === -1 ? "" : part.slice(eq + 1);
+            return { ...newRow(), key: safeDecode(key), value: safeDecode(value) };
+        });
+    return [...rows, newRow()];
+}
+
+const queryOf = (url: string) => {
+    const i = url.indexOf("?");
+    return i === -1 ? "" : url.slice(i + 1);
+};
+
+function withQuery(url: string, params: KeyValueItem[]): string {
+    const base = url.split("?")[0];
+    const parts = params.filter(p => p.enabled && p.key).map(p => `${encodeKeepVars(p.key)}=${encodeKeepVars(p.value)}`);
+    return parts.length ? `${base}?${parts.join("&")}` : base;
+}
+
+function defaultHeaders(): KeyValueItem[] {
+    return [{ ...newRow(), key: "Content-Type", value: "application/json" }, newRow()];
+}
+
+function headersFrom(record: Record<string, string>): KeyValueItem[] {
+    return [...Object.entries(record).map(([key, value]) => ({ ...newRow(), key, value })), newRow()];
+}
+
+export function RequestPanel({ endpoint, loading, onSend, onSave, onShowGenerateModal }: RequestPanelProps) {
+    const { prompt } = useFeedback();
     const [url, setUrl] = useState(endpoint.path);
     const [method, setMethod] = useState(endpoint.method);
     const [activeTab, setActiveTab] = useState("params");
     const [body, setBody] = useState("{}");
-    const [bodyType, setBodyType] = useState("raw");
-    const [formDataItems, setFormDataItems] = useState<KeyValueItem[]>([
-        { id: crypto.randomUUID(), key: '', value: '', enabled: true, isFile: false }
-    ]);
-    const [urlEncodedItems, setUrlEncodedItems] = useState<KeyValueItem[]>([
-        { id: crypto.randomUUID(), key: '', value: '', enabled: true, isFile: false }
-    ]);
+    const [bodyType, setBodyType] = useState<BodyType>("raw");
+    const [formDataItems, setFormDataItems] = useState<KeyValueItem[]>([newRow()]);
+    const [urlEncodedItems, setUrlEncodedItems] = useState<KeyValueItem[]>([newRow()]);
+    const [params, setParams] = useState<KeyValueItem[]>([newRow()]);
+    const [headers, setHeaders] = useState<KeyValueItem[]>(defaultHeaders);
+    const [auth, setAuth] = useState<AuthConfig>({ type: "none" });
+    const urlInputRef = useRef<HTMLInputElement>(null);
 
-    // Detailed state
-    const [params, setParams] = useState<KeyValueItem[]>([
-        { id: '1', key: '', value: '', enabled: true }
-    ]);
-    const [headers, setHeaders] = useState<KeyValueItem[]>([
-        { id: '1', key: 'Content-Type', value: 'application/json', enabled: true },
-        { id: '2', key: '', value: '', enabled: true }
-    ]);
-    const [auth, setAuth] = useState<AuthConfig>({ type: 'none' });
-
+    // Load the selected endpoint, or restore a saved/history request in full.
     useEffect(() => {
-        setUrl(endpoint.path);
-        setMethod(endpoint.method);
-        setParams([{ id: crypto.randomUUID(), key: '', value: '', enabled: true }]);
-        setHeaders([{ id: crypto.randomUUID(), key: 'Content-Type', value: 'application/json', enabled: true }, { id: crypto.randomUUID(), key: '', value: '', enabled: true }]);
-        setAuth({ type: 'none' });
-        setBody("{}");
+        const saved = endpoint.request;
+        const path = saved?.url ?? endpoint.path;
+        setUrl(path);
+        setMethod((saved?.method || endpoint.method || "GET").toUpperCase());
+        setParams(parsePairs(queryOf(path)));
+        setAuth({ type: "none" });
+        setFormDataItems([newRow()]);
+        setUrlEncodedItems([newRow()]);
+
+        if (!saved) {
+            setHeaders(defaultHeaders());
+            setBody("{}");
+            setBodyType("raw");
+            return;
+        }
+
+        const savedHeaders = { ...(saved.headers || {}) };
+        const contentType = Object.entries(savedHeaders).find(([k]) => k.toLowerCase() === "content-type")?.[1] || "";
+        const formEntries = Object.entries(saved.formData || {});
+
+        if (formEntries.length) {
+            setBodyType("form-data");
+            setFormDataItems([
+                ...formEntries.map(([key, part]) => ({ ...newRow(), key, value: part.value, isFile: part.isFile })),
+                newRow(),
+            ]);
+            setBody("{}");
+        } else if (contentType.includes(URLENCODED)) {
+            setBodyType("x-www-form-urlencoded");
+            setUrlEncodedItems(parsePairs(saved.body || ""));
+            setBody("{}");
+        } else {
+            setBodyType("raw");
+            setBody(saved.body || "");
+        }
+        setHeaders(headersFrom(savedHeaders));
     }, [endpoint]);
 
-    useEffect(() => {
-        // this is a one-way sync for now: Params -> URL
-        // full implementation would want 2-way sync
-
-        const currentUrl = url.split('?')[0];
-
-        const queryParts = params
-            .filter(p => p.enabled && p.key)
-            .map(p => {
-                const key = encodeURIComponent(p.key).replace(/%7B%7B/g, '{{').replace(/%7D%7D/g, '}}');
-                const value = encodeURIComponent(p.value).replace(/%7B%7B/g, '{{').replace(/%7D%7D/g, '}}');
-                return `${key}=${value}`;
-            });
-
-
-        if (queryParts.length > 0) {
-            const newUrl = `${currentUrl}?${queryParts.join('&')}`;
-            if (newUrl !== url) {
-                setUrl(newUrl);
-            }
-        } else if (url.includes('?')) {
-            // If we have no params but URL has query, just delete them
-            // checking if we *originated* this change prevents loops (React handles this mostly)
-            if (params.length > 0 && params[0].key === '') {
-                // only remove if we actually have empty params, otherwise validation logic
-            }
-            const newUrl = currentUrl;
-            if (newUrl !== url) {
-                setUrl(newUrl);
-            }
-        }
-    }, [params]);
-
-    const handleSend = () => {
-        onSend(buildRequestData());
+    const handleUrlChange = (value: string) => {
+        setUrl(value);
+        setParams(parsePairs(queryOf(value)));
     };
 
-    const handleSave = () => {
-        const collectionName = prompt("Enter collection name:", "My Requests");
-        if (collectionName && onSave) {
-            onSave(buildRequestData(), collectionName);
-        }
+    const handleParamsChange = (items: KeyValueItem[]) => {
+        setParams(items);
+        setUrl(current => withQuery(current, items));
     };
 
     const buildRequestData = (): RequestData => {
@@ -93,165 +129,180 @@ export function RequestPanel({ endpoint, onSend, onSave, onShowGenerateModal }: 
         headers.forEach(h => {
             if (h.enabled && h.key) headerRecord[h.key] = h.value;
         });
+        const setContentType = (value: string) => {
+            for (const k of Object.keys(headerRecord)) {
+                if (k.toLowerCase() === "content-type") delete headerRecord[k];
+            }
+            headerRecord["Content-Type"] = value;
+        };
 
         let finalUrl = url;
-
-        if (auth.type === 'bearer' && auth.bearerToken) {
-            headerRecord['Authorization'] = `Bearer ${auth.bearerToken}`;
-        } else if (auth.type === 'basic' && auth.basicUsername) {
-            const token = btoa(`${auth.basicUsername}:${auth.basicPassword || ''}`);
-            headerRecord['Authorization'] = `Basic ${token}`;
-        } else if (auth.type === 'api_key' && auth.apiKey && auth.apiKeyKey) {
-            if (auth.apiKeyIn === 'query') {
-                const connector = finalUrl.includes('?') ? '&' : '?';
+        if (auth.type === "bearer" && auth.bearerToken) {
+            headerRecord["Authorization"] = `Bearer ${auth.bearerToken}`;
+        } else if (auth.type === "basic" && auth.basicUsername) {
+            headerRecord["Authorization"] = `Basic ${btoa(`${auth.basicUsername}:${auth.basicPassword || ""}`)}`;
+        } else if (auth.type === "api_key" && auth.apiKey && auth.apiKeyKey) {
+            if (auth.apiKeyIn === "query") {
+                const connector = finalUrl.includes("?") ? "&" : "?";
                 finalUrl += `${connector}${encodeURIComponent(auth.apiKeyKey)}=${encodeURIComponent(auth.apiKey)}`;
             } else {
                 headerRecord[auth.apiKeyKey] = auth.apiKey;
             }
-        } else if (auth.type === 'oauth' && auth.oauthToken) {
-            headerRecord['Authorization'] = `Bearer ${auth.oauthToken}`;
-        } else if (auth.type === 'oauth2') {
-            const prefix = auth.oauth2Config?.headerPrefix || 'Bearer';
-            const token = auth.oauth2Config?.accessToken;
-            if (token) {
-                headerRecord['Authorization'] = `${prefix} ${token}`;
-            }
+        } else if (auth.type === "oauth" && auth.oauthToken) {
+            headerRecord["Authorization"] = `Bearer ${auth.oauthToken}`;
+        } else if (auth.type === "oauth2" && auth.oauth2Config?.accessToken) {
+            headerRecord["Authorization"] = `${auth.oauth2Config.headerPrefix || "Bearer"} ${auth.oauth2Config.accessToken}`;
         }
 
-        let requestBody = "";
-        let formData: Record<string, FormDataPart> = {};
+        const base = { method, url: finalUrl, headers: headerRecord, timeout: REQUEST_TIMEOUT_MS };
+
         if (bodyType === "form-data") {
-            const formDataRecord: Record<string, FormDataPart> = {};
+            const formData: Record<string, FormDataPart> = {};
             formDataItems.forEach(f => {
-                if (f.enabled && f.key) formDataRecord[f.key] = { value: f.value, isFile: f.isFile || false };
+                if (f.enabled && f.key) formData[f.key] = { value: f.value, isFile: !!f.isFile };
             });
-
-            headerRecord['Content-Type'] = 'multipart/form-data';
-            return {
-                method,
-                url: finalUrl,
-                headers: headerRecord,
-                body: requestBody,
-                formData: formDataRecord,
-                timeout: 5000
-            };
-        } else if (bodyType === "x-www-form-urlencoded") {
-            const bodyParts = urlEncodedItems
+            // The backend sets the real multipart Content-Type with its boundary.
+            setContentType("multipart/form-data");
+            return { ...base, body: "", formData };
+        }
+        if (bodyType === "x-www-form-urlencoded") {
+            const encoded = urlEncodedItems
                 .filter(f => f.enabled && f.key)
-                .map(f => `${encodeURIComponent(f.key)}=${encodeURIComponent(f.value)}`);
-            requestBody = bodyParts.join('&');
-            headerRecord['Content-Type'] = 'application/x-www-form-urlencoded';
+                .map(f => `${encodeKeepVars(f.key)}=${encodeKeepVars(f.value)}`)
+                .join("&");
+            setContentType(URLENCODED);
+            return { ...base, body: encoded, formData: {} };
+        }
+        return { ...base, body, formData: {} };
+    };
 
-            return {
-                method,
-                url: finalUrl,
-                headers: headerRecord,
-                body: requestBody,
-                formData,
-                timeout: 5000
-            };
-        } else if (bodyType === "raw") {
-            return {
-                method,
-                url: finalUrl,
-                headers: headerRecord,
-                body: body,
-                formData,
-                timeout: 5000
-            };
-        } else {
-            return {
-                method,
-                url: finalUrl,
-                headers: headerRecord,
-                body: requestBody,
-                formData,
-                timeout: 5000
-            };
+    const handleSend = () => {
+        if (loading || !url.trim()) return;
+        onSend(buildRequestData());
+    };
+
+    const handleSave = async () => {
+        if (!onSave) return;
+        const collectionName = await prompt("Save request to collection", {
+            defaultValue: endpoint.tags?.[0] && endpoint.tags[0] !== "History" ? endpoint.tags[0] : "My Requests",
+            placeholder: "Collection name",
+            confirmLabel: "Save",
+        });
+        if (collectionName) onSave(buildRequestData(), collectionName);
+    };
+
+    // Ctrl/Cmd+Enter sends from anywhere in the panel.
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            handleSend();
         }
     };
 
-
-    const handleBodyTypeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setBodyType(e.target.value);
-
-    };
+    const tabs: { id: string; label: string; count?: number }[] = [
+        { id: "params", label: "Params", count: params.filter(p => p.enabled && p.key).length },
+        { id: "auth", label: "Authorization" },
+        { id: "headers", label: "Headers", count: headers.filter(h => h.enabled && h.key).length },
+        { id: "body", label: "Body" },
+    ];
 
     return (
-        <div className="request-panel">
-            <div className="request-bar">
+        <div className="request-panel" onKeyDown={onKeyDown}>
+            <form className="request-bar" onSubmit={e => { e.preventDefault(); handleSend(); }}>
                 <select
                     className={`method-select ${method.toLowerCase()}`}
                     value={method}
+                    aria-label="HTTP method"
                     onChange={e => setMethod(e.target.value)}
                 >
-                    <option value="GET">GET</option>
-                    <option value="POST">POST</option>
-                    <option value="PUT">PUT</option>
-                    <option value="DELETE">DELETE</option>
-                    <option value="PATCH">PATCH</option>
+                    {(METHODS.includes(method) ? METHODS : [method, ...METHODS]).map(m => (
+                        <option key={m} value={m}>{m}</option>
+                    ))}
                 </select>
                 <input
+                    ref={urlInputRef}
                     className="url-input"
                     value={url}
-                    onChange={e => setUrl(e.target.value)}
-                    placeholder="Enter URL"
+                    aria-label="Request URL"
+                    onChange={e => handleUrlChange(e.target.value)}
+                    placeholder="Enter URL or path, e.g. https://api.example.com/users"
+                    spellCheck={false}
                 />
-                <button className="btn btn-primary" onClick={handleSend}>
-                    <Send size={16} /> Send
+                <button
+                    type="submit"
+                    className={`btn btn-primary ${loading ? "sending" : ""}`}
+                    disabled={loading || !url.trim()}
+                    title="Send (Ctrl+Enter)"
+                >
+                    <Send size={16} /> {loading ? "Sending…" : "Send"}
                 </button>
-                <button className="btn btn-secondary icon-only" onClick={handleSave} title="Save to collection">
-                    <Save size={16} />
-                </button>
-            </div>
+                {onSave && (
+                    <button type="button" className="btn btn-secondary icon-only" onClick={handleSave} title="Save to collection" aria-label="Save to collection">
+                        <Save size={16} />
+                    </button>
+                )}
+            </form>
 
-            <div className="tabs">
-                <div className={`tab ${activeTab === 'params' ? 'active' : ''}`} onClick={() => setActiveTab('params')}>Params</div>
-                <div className={`tab ${activeTab === 'auth' ? 'active' : ''}`} onClick={() => setActiveTab('auth')}>Authorization</div>
-                <div className={`tab ${activeTab === 'headers' ? 'active' : ''}`} onClick={() => setActiveTab('headers')}>Headers</div>
-                <div className={`tab ${activeTab === 'body' ? 'active' : ''}`} onClick={() => setActiveTab('body')}>Body</div>
+            <div className="tabs" role="tablist">
+                {tabs.map(t => (
+                    <div
+                        key={t.id}
+                        role="tab"
+                        tabIndex={0}
+                        aria-selected={activeTab === t.id}
+                        className={`tab ${activeTab === t.id ? "active" : ""}`}
+                        onClick={() => setActiveTab(t.id)}
+                        onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveTab(t.id); } }}
+                    >
+                        {t.label}
+                        {!!t.count && <span className="count-badge">{t.count}</span>}
+                        {t.id === "auth" && auth.type !== "none" && <span className="count-badge">on</span>}
+                    </div>
+                ))}
             </div>
 
             <div className="tab-content">
-                {activeTab === 'params' && (
-                    <KeyValueEditor items={params} onChange={setParams} title="Query Params" />
+                {activeTab === "params" && (
+                    <KeyValueEditor items={params} onChange={handleParamsChange} title="Query Params" />
                 )}
 
-                {activeTab === 'auth' && (
-                    <AuthPanel auth={auth} onChange={setAuth} />
-                )}
+                {activeTab === "auth" && <AuthPanel auth={auth} onChange={setAuth} />}
 
-                {activeTab === 'headers' && (
+                {activeTab === "headers" && (
                     <KeyValueEditor items={headers} onChange={setHeaders} title="Request Headers" />
                 )}
 
-                {activeTab === 'body' && (
+                {activeTab === "body" && (
                     <div className="body-editor">
-                        <div className="radio-group">
-                            <label><input type="radio" name="bodyType" defaultChecked onChange={handleBodyTypeChange} value="raw" /> raw</label>
-                            <label><input type="radio" name="bodyType" onChange={handleBodyTypeChange} value="form-data" /> form-data</label>
-                            <label><input type="radio" name="bodyType" onChange={handleBodyTypeChange} value="x-www-form-urlencoded" /> x-www-form-urlencoded</label>
+                        <div className="radio-group" role="radiogroup" aria-label="Body type">
+                            {(["raw", "form-data", "x-www-form-urlencoded"] as BodyType[]).map(t => (
+                                <label key={t}>
+                                    <input
+                                        type="radio"
+                                        name="bodyType"
+                                        value={t}
+                                        checked={bodyType === t}
+                                        onChange={() => setBodyType(t)}
+                                    /> {t}
+                                </label>
+                            ))}
                         </div>
+                        {(method === "GET" || method === "HEAD") && (
+                            <p className="help-text">{method} requests are sent without a body.</p>
+                        )}
                         <div className="editor-container">
                             {bodyType === "raw" ? (
                                 <textarea
                                     className="code-editor"
                                     value={body}
+                                    aria-label="Raw request body"
+                                    spellCheck={false}
                                     onChange={e => setBody(e.target.value)}
                                 />
                             ) : bodyType === "form-data" ? (
-                                <KeyValueEditor
-                                    items={formDataItems}
-                                    onChange={setFormDataItems}
-                                    title="Form Data"
-                                    allowFileUpload={true}
-                                />
+                                <KeyValueEditor items={formDataItems} onChange={setFormDataItems} title="Form Data" allowFileUpload />
                             ) : (
-                                <KeyValueEditor
-                                    items={urlEncodedItems}
-                                    onChange={setUrlEncodedItems}
-                                    title="x-www-form-urlencoded"
-                                />
+                                <KeyValueEditor items={urlEncodedItems} onChange={setUrlEncodedItems} title="x-www-form-urlencoded" />
                             )}
                         </div>
                     </div>

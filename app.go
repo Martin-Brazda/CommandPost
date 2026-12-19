@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 
 	"time"
 
@@ -36,7 +37,12 @@ func NewApp() *App {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	database, err := sql.Open("sqlite", "./commandpost.db")
+	path, err := dbPath()
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Using database %s", path)
+	database, err := sql.Open("sqlite", path)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -51,6 +57,30 @@ func (a *App) startup(ctx context.Context) {
 	db.CreateCollectionsTable(a.db)
 	db.CreateHistoryTable(a.db)
 	db.CreateEnvironmentsTable(a.db)
+}
+
+// dbPath picks where the SQLite file lives:
+//  1. $COMMANDPOST_DB if set
+//  2. ./commandpost.db if it already exists (keeps existing dev data working)
+//  3. <user config dir>/CommandPost/commandpost.db, so packaged builds don't depend on
+//     the working directory they were launched from.
+func dbPath() (string, error) {
+	if p := os.Getenv("COMMANDPOST_DB"); p != "" {
+		return p, nil
+	}
+	const legacy = "commandpost.db"
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return legacy, nil
+	}
+	dir = filepath.Join(dir, "CommandPost")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create data dir: %w", err)
+	}
+	return filepath.Join(dir, "commandpost.db"), nil
 }
 
 func (a *App) SelectDirectory() (string, error) {
@@ -210,21 +240,25 @@ func (a *App) ExportHistory(path string) error {
 
 func (a *App) PerformOAuthFlow(env db.Environment) (db.Environment, error) {
 	// Use environment variables or direct config
-	scope := env.Variables["scope"]
+	// The environment's own Scope field wins; a "scope" variable is the older fallback.
+	scope := env.Scope
 	if scope == "" {
-		scope = "openid profile email" // Default scopes
+		scope = env.Variables["scope"]
+	}
+	if scope == "" {
+		scope = "openid profile email"
 	}
 
-	accessToken, refreshToken, expiresIn, err := oauth.PerformOAuthFlow(
-		env.ClientID,
-		env.TokenURL,
-		env.AuthURL,
-		env.RedirectURI,
-		scope,
-		func(url string) {
-			runtime.BrowserOpenURL(a.ctx, url)
-		},
-	)
+	accessToken, refreshToken, expiresIn, err := oauth.PerformOAuthFlow(oauth.FlowConfig{
+		ClientID:      env.ClientID,
+		ClientSecret:  env.ClientSecret,
+		TokenEndpoint: env.TokenURL,
+		AuthEndpoint:  env.AuthURL,
+		RedirectURI:   env.RedirectURI,
+		Scope:         scope,
+	}, func(url string) {
+		runtime.BrowserOpenURL(a.ctx, url)
+	})
 
 	if err != nil {
 		return env, err

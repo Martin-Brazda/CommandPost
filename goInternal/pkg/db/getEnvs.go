@@ -3,11 +3,29 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"log"
 )
 
 func GetEnvironments(db *sql.DB) ([]Environment, error) {
-	rows, err := db.Query(`SELECT id, name, base_url, access_token, refresh_token, expires_at, auth_url, token_url, client_id, client_secret, redirect_uri, scope, variables, created_at, last_used FROM environments`)
+	rows, err := db.Query(`SELECT id, 
+		COALESCE(name, ''), 
+		COALESCE(base_url, ''), 
+		COALESCE(access_token, ''), 
+		COALESCE(refresh_token, ''), 
+		COALESCE(expires_at, ''), 
+		COALESCE(auth_url, ''), 
+		COALESCE(token_name, ''),
+		COALESCE(token_url, ''), 
+		COALESCE(client_id, ''), 
+		COALESCE(client_secret, ''), 
+		COALESCE(redirect_uri, ''), 
+		COALESCE(scope, ''), 
+		COALESCE(variables, '{}'), 
+		COALESCE(created_at, CURRENT_TIMESTAMP), 
+		COALESCE(last_used, CURRENT_TIMESTAMP) 
+	FROM environments`)
 	if err != nil {
+		log.Println(err)
 		return nil, err
 	}
 	defer rows.Close()
@@ -24,6 +42,7 @@ func GetEnvironments(db *sql.DB) ([]Environment, error) {
 			&environment.RefreshToken,
 			&environment.ExpiresAt,
 			&environment.AuthURL,
+			&environment.TokenName,
 			&environment.TokenURL,
 			&environment.ClientID,
 			&environment.ClientSecret,
@@ -33,12 +52,15 @@ func GetEnvironments(db *sql.DB) ([]Environment, error) {
 			&environment.CreatedAt,
 			&environment.LastUsed,
 		); err != nil {
+			log.Println(err)
 			continue
 		}
 		if err := json.Unmarshal(variables, &environment.Variables); err != nil {
+			log.Println(err)
 			continue
 		}
 		environments = append(environments, environment)
 	}
+
 	return environments, nil
 }

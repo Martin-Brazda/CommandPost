@@ -3,6 +3,27 @@ import { X, Save, Plus, Trash2, Key, Info, Globe } from 'lucide-react';
 import { Environment } from '../../types';
 import { PerformOAuthFlow } from '../../../wailsjs/go/main/App';
 import { OAuth2Panel } from '../Request/OAuth2Panel';
+import { useFeedback } from '../ui/Feedback';
+
+const DEFAULT_CALLBACK = 'http://127.0.0.1:8090/callback';
+
+/** Copy the OAuth2 panel's fields onto the flat columns the backend reads and stores. */
+function syncOAuthFields(env: Environment): Environment {
+    const c = env.oauth2Config;
+    if (!c) return env;
+    return {
+        ...env,
+        access_token: c.accessToken || '',
+        refresh_token: c.refreshToken || '',
+        auth_url: c.authUrl || '',
+        token_name: c.tokenName || '',
+        token_url: c.accessTokenUrl || '',
+        client_id: c.clientId || '',
+        client_secret: c.clientSecret || '',
+        redirect_uri: c.callbackUrl || DEFAULT_CALLBACK,
+        scope: c.scope || '',
+    };
+}
 
 interface EnvironmentModalProps {
     isOpen: boolean;
@@ -16,6 +37,8 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
     const [selectedEnv, setSelectedEnv] = useState<Environment | null>(null);
     const [editEnv, setEditEnv] = useState<Environment | null>(null);
     const [activeTab, setActiveTab] = useState<'general' | 'auth' | 'variables'>('general');
+    const [authBusy, setAuthBusy] = useState(false);
+    const { toast, confirm } = useFeedback();
 
     const ensureAuthConfig = (env: Environment): Environment => {
         if (env.oauth2Config) return env;
@@ -28,8 +51,9 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                 autoRefreshToken: true,
                 shareToken: false,
                 grantType: 'authorization_code',
-                callbackUrl: env.redirect_uri || '',
+                callbackUrl: env.redirect_uri || DEFAULT_CALLBACK,
                 authUrl: env.auth_url || '',
+                tokenName: env.token_name || '',
                 accessTokenUrl: env.token_url || '',
                 clientId: env.client_id || '',
                 clientSecret: env.client_secret || '',
@@ -49,24 +73,34 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
 
     const handleNew = () => {
+        const baseName = "New Environment";
+        let suggestedName = baseName;
+        let counter = 1;
+
+        while (environments.some(e => e.name === suggestedName)) {
+            suggestedName = `${baseName} (${counter})`;
+            counter++;
+        }
+
         const newEnv: Environment = {
             id: 0,
-            name: "New Environment",
+            name: suggestedName,
             base_url: "",
             access_token: "",
             refresh_token: "",
             expires_at: "",
             auth_url: "",
+            token_name: "",
             token_url: "",
             client_id: "",
             client_secret: "",
-            redirect_uri: "http://127.0.0.1:8090/callback",
+            redirect_uri: DEFAULT_CALLBACK,
             scope: "openid profile email",
             variables: {},
             created_at: new Date().toISOString(),
             last_used: new Date().toISOString()
         };
-        setSelectedEnv(null);
+        setSelectedEnv(newEnv);
         setEditEnv(newEnv);
     };
 
@@ -78,18 +112,11 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
     const handleSave = async () => {
         if (editEnv) {
-            const envToSave = { ...editEnv };
-            if (envToSave.oauth2Config) {
-                envToSave.access_token = envToSave.oauth2Config.accessToken || '';
-                envToSave.refresh_token = envToSave.oauth2Config.refreshToken || '';
-                envToSave.auth_url = envToSave.oauth2Config.authUrl || '';
-                envToSave.token_url = envToSave.oauth2Config.accessTokenUrl || '';
-                envToSave.client_id = envToSave.oauth2Config.clientId || '';
-                envToSave.client_secret = envToSave.oauth2Config.clientSecret || '';
-                envToSave.redirect_uri = envToSave.oauth2Config.callbackUrl || '';
-                envToSave.scope = envToSave.oauth2Config.scope || '';
+            if (!editEnv.name.trim()) {
+                toast("Give the environment a name first.", "error");
+                return;
             }
-            const saved = await onSave(envToSave);
+            const saved = await onSave(syncOAuthFields(editEnv));
             const hydrated = ensureAuthConfig(saved);
             setSelectedEnv(hydrated);
             setEditEnv(hydrated);
@@ -98,7 +125,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
     const handleDiscover = async () => {
         if (!editEnv?.base_url) {
-            alert("Please provide a Base URL first.");
+            toast("Enter a Base URL first.", "error");
             return;
         }
 
@@ -114,7 +141,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                 autoRefreshToken: true,
                 shareToken: false,
                 grantType: 'authorization_code',
-                callbackUrl: 'http://your-application.com/registered/callback',
+                callbackUrl: DEFAULT_CALLBACK,
                 clientAuth: 'basic'
             };
 
@@ -128,28 +155,35 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                     accessTokenUrl: config.token_endpoint || ""
                 }
             });
-            alert("Discovery successful! Auth and Token URLs updated.");
+            toast("Found the provider's auth and token URLs.", "success");
         } catch (err) {
             console.error("Discovery error:", err);
-            alert("Could not discover OAuth2 configuration automatically. Please fill fields manually.");
+            toast("Could not discover the OAuth2 configuration. Fill in the URLs manually.", "error");
         }
     };
 
     const handleAuth = async () => {
-        if (!editEnv) return;
+        if (!editEnv || authBusy) return;
+        const env = syncOAuthFields(editEnv);
 
-        if (editEnv.access_token && !isExpired(editEnv.expires_at)) {
-            if (!confirm("Token is still valid. Do you want to refresh it?")) return;
-        }
-
-        if (!editEnv.auth_url || !editEnv.token_url || !editEnv.client_id) {
-            alert("Please provide Authorization URL, Token URL, and Client ID first.");
+        if (!env.auth_url || !env.token_url || !env.client_id) {
+            toast("Enter the Authorization URL, Token URL and Client ID first.", "error");
             setActiveTab("auth");
             return;
         }
 
+        if (env.access_token && !isExpired(env.expires_at)) {
+            const ok = await confirm("Get a new token?", {
+                message: "The current token is still valid.",
+                confirmLabel: "Get new token",
+            });
+            if (!ok) return;
+        }
+
+        setAuthBusy(true);
+        toast("Finish signing in in your browser…", "info");
         try {
-            const result = await PerformOAuthFlow(editEnv);
+            const result = await PerformOAuthFlow(env as any);
             // Hydrate the result to ensure oauth2Config is populated
             const hydrated = ensureAuthConfig(result);
 
@@ -161,10 +195,11 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
 
             setSelectedEnv(hydrated);
             setEditEnv(hydrated);
-            alert("Authentication successful!");
+            toast("Signed in. Token saved to this environment.", "success");
         } catch (err) {
-            console.error("Auth error:", err);
-            alert("Authentication failed: " + err);
+            toast(`Sign-in failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+        } finally {
+            setAuthBusy(false);
         }
     };
 
@@ -195,6 +230,19 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
         newVariables[newKey] = newVariables[oldKey];
         delete newVariables[oldKey];
         setEditEnv({ ...editEnv, variables: newVariables });
+    };
+
+    const handleDelete = async () => {
+        if (!editEnv) return;
+        const ok = await confirm(`Delete environment “${editEnv.name}”?`, {
+            message: "Its variables and stored tokens will be removed. This cannot be undone.",
+            confirmLabel: "Delete",
+            danger: true,
+        });
+        if (!ok) return;
+        await onDelete(editEnv.name);
+        setSelectedEnv(null);
+        setEditEnv(null);
     };
 
     const isExpired = (expiresAt: string) => {
@@ -292,7 +340,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                                                     autoRefreshToken: true,
                                                     shareToken: false,
                                                     grantType: 'authorization_code',
-                                                    callbackUrl: editEnv.redirect_uri || 'http://your-application.com/registered/callback',
+                                                    callbackUrl: editEnv.redirect_uri || DEFAULT_CALLBACK,
                                                     authUrl: editEnv.auth_url || '',
                                                     accessTokenUrl: editEnv.token_url || '',
                                                     clientId: editEnv.client_id || '',
@@ -304,7 +352,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                                                     setEditEnv({
                                                         ...editEnv,
                                                         oauth2Config: config,
-                                                        // Sync back to top-level for immediate use in handleAuth/save
+                                                        token_name: config.tokenName || '',
                                                         auth_url: config.authUrl || '',
                                                         token_url: config.accessTokenUrl || '',
                                                         client_id: config.clientId || '',
@@ -316,6 +364,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                                                     });
                                                 }}
                                                 onGetToken={handleAuth}
+                                                busy={authBusy}
                                             />
                                         </div>
                                     )}
@@ -373,7 +422,7 @@ export function EnvironmentModal({ isOpen, onClose, environments, onSave, onDele
                                 </div>
 
                                 <div className="editor-footer">
-                                    <button className="btn btn-danger" onClick={() => onDelete(editEnv.name)}>
+                                    <button className="btn btn-danger" onClick={handleDelete} disabled={!editEnv.id}>
                                         <Trash2 size={14} /> Delete
                                     </button>
                                     <button className="btn btn-primary" onClick={handleSave}>

@@ -1,41 +1,41 @@
 # CommandPost
 
-**CommandPost** is a modern, high-performance API development environment designed to bridge the gap between interactive API exploration and automated CLI generation. Built with **Wails (Go)** and **React (TypeScript)**, it provides a premium developer experience for designing, testing, and graduates API interactions into production-ready standalone CLI tools.
+CommandPost is an API development environment and CLI generator built with Wails (Go) and React (TypeScript). It provides an interface for interacting with APIs and generating corresponding standalone CLI tools in Go.
 
 ---
 
 ## Key Features
 
-###  Interactive API Workspace
-- **OpenAPI 3.0 Integration**: Load specifications instantly via remote URL or local file (`JSON/YAML`).
-- **Complete Request Builder**: Support for all HTTP methods (GET, POST, PUT, DELETE, PATCH) with full control over Query Params, Headers, and Request Bodies.
-- **Advanced Authentication**: Built-in support for Bearer Tokens, Basic Auth, and API Keys (Header/Query).
-- **Responsive Design**: Modern, dark-mode aesthetic with a resizable sidebar and intuitive layout.
+### API Workspace
+- **OpenAPI 3.0 Support**: Parse and load specifications via remote URL or local file (`JSON/YAML`).
+- **Request Builder**: Construct HTTP requests (GET, POST, PUT, DELETE, PATCH) with configurable Query Parameters, Headers, and Request Bodies (Raw, Form-Data, URLEncoded).
+- **Authentication**: Native support for Bearer Tokens, Basic Auth, OAuth2 flows, and API Keys (Header/Query injection).
+- **UI Design**: Custom dark-mode interface with resizable components.
 
-### Production-Ready CLI Generation
-- **Live Preview**: See a real-time preview of the equivalent CLI command as you build your request in the UI.
-- **Cobra-Powered Scaffolding**: Generate complete, standalone Go source code for CLI tools directly from your OpenAPI spec.
-- **Smart Organization**: Generated commands follow your spec's tags, with built-in validation, bash completion support, and environment variable overrides.
+### CLI Generation
+- **Command Preview**: Real-time preview of the equivalent CLI command based on current request parameters.
+- **Cobra Integration**: Scaffolds standalone Go source code utilizing the `spf13/cobra` library directly from the OpenAPI specification.
+- **Code Structure**: Commands are grouped according to OpenAPI tags and include request validation, bash completion hooks, and environment variable configuration flags.
 
-### History & Collections
-- **Persistent Storage**: Every request and response is automatically saved to a local SQLite database using a high-concurrency WAL mode configuration.
-- **Recursive Postman Import**: Seamlessly transition from Postman with full support for nested folders and complex collection structures.
-- **Quick Replay**: Instantly re-run any request from your persistent history or saved collections.
+### Data Persistence
+- **Local Storage**: All requests and responses are saved to a local SQLite database configured in WAL mode.
+- **Postman Compatibility**: Import Postman collections, including nested folder structures and request data.
+- **Request History**: Re-execute previous requests from the persistent history log or saved collections.
 
-### Environment Management
-- **Switchable Contexts**: Manage multiple environments (Dev, Staging, Prod) with specific Base URLs and variables.
-- **Dynamic Path Resolution**: Effortlessly switch between environment-specific targets without re-configuring your requests.
+### Environment Configuration
+- **Context Switching**: Define and switch between environments (e.g., Development, Staging, Production) with distinct Base URLs and key-value variables.
+- **Variable Interpolation**: Support for `{{variable}}` syntax in URLs, headers, and request bodies for environment-specific execution.
 
 ---
 
-##  Tech Stack
+## Technical Stack
 
-| Layer | Technologies |
+| Component | Technologies |
 | :--- | :--- |
-| **Framework** | [Wails v2](https://wails.io/) |
-| **Backend** | Go 1.24.0, SQLite (modernc.org/sqlite) |
-| **Frontend** | React 18, TypeScript, Vite |
-| **Icons & UI** | Lucide React, Custom Vanilla CSS |
+| **Desktop Framework** | [Wails v2](https://wails.io/) |
+| **Backend Runtime** | Go 1.24+, SQLite (`modernc.org/sqlite`) |
+| **Frontend Runtime** | React 18, TypeScript, Vite |
+| **Styling & Assets** | Custom CSS, Lucide React Icons |
 
 ---
 
@@ -43,38 +43,38 @@
 
 ### Prerequisites
 - [Go](https://golang.org/doc/install) (1.24+)
-- [Node.js](https://nodejs.org/) & [NPM](https://www.npmjs.com/)
+- [Node.js](https://nodejs.org/) & [npm](https://www.npmjs.com/)
 - [Wails CLI](https://wails.io/docs/gettingstarted/installation)
 
-### Installation & Development
-1. **Clone & Setup**:
+### Installation & Compilation
+
+1. **Clone the repository:**
    ```bash
    git clone https://github.com/3-x-9/CommandPost.git
    cd CommandPost
    ```
-2. **Launch Dev Environment**:
+
+2. **Development Mode:**
    ```bash
    wails dev
    ```
-3. **Build Binary**:
+   *Compiles the Go backend and starts the Vite development server with hot-module reloading.*
+
+3. **Production Build:**
    ```bash
    wails build
    ```
+   *Outputs the compiled, standalone OS-specific binary to the `build/bin` directory.*
 
 ---
 
-## Architecture
+## Architecture Overview
 
-CommandPost is engineered for stability and performance:
-
-- **Single Writer Pattern**: To prevent SQLite "database is locked" errors during high-concurrency scenarios, all database mutations are dispatched through a centralized Go channel (`dbChan`) and processed sequentially by a dedicated background worker.
-- **WAL Mode**: SQLite is configured in **Write-Ahead Logging** mode to allow simultaneous reads while the worker is writing, ensuring the UI remains responsive at all times.
-- **Wails Bridge**: Leverages native OS bindings for file selection, directory dialogs, and low-latency communication between the Go runtime and the React frontend.
+- **Concurrency Management**: To mitigate SQLite `database is locked` errors during concurrent operations, database mutations are sent to a centralized Go channel (`dbChan`) and executed sequentially by a background worker goroutine.
+- **Database Configuration**: SQLite operates in Write-Ahead Logging (WAL) mode, permitting concurrent read operations while the worker executes writes.
+- **Frontend-Backend IPC**: Leverages the Wails IPC bridge for native OS dialogs (file/directory selection) and executing HTTP requests via the Go standard library (`net/http`) to bypass browser CORS restrictions.
 
 ---
-
-## Author
-**3-x-9** - [GitHub](https://github.com/3-x-9)
 
 ## License
 This project is licensed under the MIT License.

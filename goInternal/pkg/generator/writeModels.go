@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -13,8 +14,12 @@ func writeModels(outputDir string, doc *openapi3.T) error {
 	var b strings.Builder
 	b.WriteString("package models\n\n")
 
-	for name, schemaRef := range doc.Components.Schemas {
-		if schemaRef.Value == nil {
+	if doc.Components == nil {
+		doc.Components = &openapi3.Components{}
+	}
+	for _, name := range sortedKeys(doc.Components.Schemas) {
+		schemaRef := doc.Components.Schemas[name]
+		if schemaRef == nil || schemaRef.Value == nil {
 			continue
 		}
 		structCode := generateStruct(name, schemaRef.Value)
@@ -34,8 +39,9 @@ func generateStruct(name string, schema *openapi3.Schema) string {
 	typeName := toGoName(name)
 	b.WriteString(fmt.Sprintf("type %s struct {\n", typeName))
 
-	for propName, propRef := range schema.Properties {
-		if propRef.Value == nil {
+	for _, propName := range sortedKeys(schema.Properties) {
+		propRef := schema.Properties[propName]
+		if propRef == nil || propRef.Value == nil {
 			continue
 		}
 		fieldName := toGoName(propName)
@@ -81,4 +87,14 @@ func mapSchemaToGoType(ref *openapi3.SchemaRef) string {
 	default:
 		return "interface{}"
 	}
+}
+
+// sortedKeys returns map keys in order, so generated files are identical between runs.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

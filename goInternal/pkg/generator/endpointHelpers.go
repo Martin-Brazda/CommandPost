@@ -2,6 +2,7 @@ package generator
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -191,12 +192,12 @@ func generateBodyFlagsFromSchema(op *openapi3.Operation, flagsSetup *strings.Bui
 		switch (*schema.Type)[0] {
 		case "object":
 			path := []string{}
-			itterateProperties(schema, flagsSetup, varDecls, SchemaBodyFlag, path, validationBuild, imports)
+			itterateProperties(schema, flagsSetup, varDecls, SchemaBodyFlag, path, validationBuild, imports, op.RequestBody.Value.Required)
 		}
 	}
-	SchemaBodyFlag.WriteString(`if err := utils.CheckBody(body, bodyObj, &bodyReader); err != nil {
+	SchemaBodyFlag.WriteString(fmt.Sprintf(`if err := utils.CheckBody(body, bodyObj, &bodyReader, %t); err != nil {
     return err
-}`)
+}`, op.RequestBody.Value.Required))
 }
 
 func buildRequestBodyFromSchemaFlags(schemaBodyBuild *strings.Builder, varName string, defaultVal string, path []string) []string {
@@ -220,15 +221,21 @@ func buildRequestBodyFromSchemaFlags(schemaBodyBuild *strings.Builder, varName s
 }
 
 func itterateProperties(schema *openapi3.Schema, flagsSetup *strings.Builder, varDecls *strings.Builder, SchemaBodyFlag *strings.Builder,
-	path []string, validationBuild *strings.Builder, imports map[string]bool) {
-	for propName, propRef := range schema.Properties {
+	path []string, validationBuild *strings.Builder, imports map[string]bool, enforceRequired bool) {
+	propNames := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		propNames = append(propNames, name)
+	}
+	sort.Strings(propNames) // stable flag order in generated code and --help
+	for _, propName := range propNames {
+		propRef := schema.Properties[propName]
 
-		childPath := append(path, propName)
+		childPath := append(append([]string{}, path...), propName)
 
 		if propRef != nil && propRef.Value != nil && propRef.Value.Type != nil && len(*propRef.Value.Type) > 0 {
 			if (*propRef.Value.Type)[0] == "object" {
 
-				itterateProperties(propRef.Value, flagsSetup, varDecls, SchemaBodyFlag, childPath, validationBuild, imports)
+				itterateProperties(propRef.Value, flagsSetup, varDecls, SchemaBodyFlag, childPath, validationBuild, imports, enforceRequired)
 				continue
 			}
 		}
@@ -262,10 +269,17 @@ func itterateProperties(schema *openapi3.Schema, flagsSetup *strings.Builder, va
 			desc))
 		_ = buildRequestBodyFromSchemaFlags(SchemaBodyFlag, varName, defaultForType(goType), childPath)
 
-		// Check if this property is required
+		// Required schema fields are enforced only when the body is built from flags:
+		// a raw --body is sent as given, so it isn't blocked by flag rules.
+		// With an optional body (e.g. a partial-update PATCH) nothing is enforced.
 		for _, req := range schema.Required {
-			if req == propName {
-				flagsSetup.WriteString(fmt.Sprintf("\tcmd.MarkFlagRequired(\"%s\")\n", "body-"+flagName))
+			if enforceRequired && req == propName {
+				imports["fmt"] = true
+				SchemaBodyFlag.WriteString(fmt.Sprintf(`
+	if body == "" && !cmd.Flags().Changed(%q) {
+		return fmt.Errorf("--%s is required (or pass the whole body with --body)")
+	}
+`, "body-"+flagName, "body-"+flagName))
 			}
 		}
 

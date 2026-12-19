@@ -133,7 +133,7 @@ export function AuthPanel({ auth, onChange }: AuthPanelProps) {
                         autoRefreshToken: true,
                         shareToken: false,
                         grantType: 'authorization_code',
-                        callbackUrl: 'http://your-application.com/registered/callback',
+                        callbackUrl: 'http://127.0.0.1:8090/callback',
                         clientAuth: 'basic'
                     }}
                     onChange={(config) => onChange({ ...auth, oauth2Config: config })}

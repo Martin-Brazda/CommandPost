@@ -4,9 +4,10 @@ interface OAuth2PanelProps {
     config: NonNullable<AuthConfig['oauth2Config']>;
     onChange: (config: NonNullable<AuthConfig['oauth2Config']>) => void;
     onGetToken?: () => void;
+    busy?: boolean;
 }
 
-export function OAuth2Panel({ config, onChange, onGetToken }: OAuth2PanelProps) {
+export function OAuth2Panel({ config, onChange, onGetToken, busy }: OAuth2PanelProps) {
     const updateConfig = (updates: Partial<NonNullable<AuthConfig['oauth2Config']>>) => {
         onChange({ ...config, ...updates });
     };
@@ -110,7 +111,7 @@ export function OAuth2Panel({ config, onChange, onGetToken }: OAuth2PanelProps) 
                     <label>Callback URL</label>
                     <input
                         type="text"
-                        placeholder="http://your-application.com/registered/callback"
+                        placeholder="http://127.0.0.1:8090/callback"
                         value={config.callbackUrl || ''}
                         onChange={(e) => updateConfig({ callbackUrl: e.target.value })}
                     />
@@ -188,9 +189,11 @@ export function OAuth2Panel({ config, onChange, onGetToken }: OAuth2PanelProps) 
                     </select>
                 </div>
 
-                <button className="btn btn-primary mt-4 w-full" onClick={onGetToken}>
-                    Get New Access Token
-                </button>
+                {onGetToken && (
+                    <button className="btn btn-primary mt-4 w-full" onClick={onGetToken} disabled={busy}>
+                        {busy ? "Waiting for sign-in…" : "Get New Access Token"}
+                    </button>
+                )}
             </div>
         </div>
     );

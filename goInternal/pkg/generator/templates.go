@@ -16,11 +16,11 @@ func New{{.GoName}}Cmd() *cobra.Command {
 {{.VarDecls}}
     cmd := &cobra.Command{
         Use:   "{{.CommandName}}",
-        Short: "{{.Short}}",
+        Short: {{printf "%q" .Short}},
         RunE: func(cmd *cobra.Command, args []string) error {
 {{.Validation}}
-            cfg := config.Load("{{.ModuleName}}", Env)
-            pathWithParams := "{{.Path}}"
+            cfg := config.Load(AppName, Env)
+            pathWithParams := {{printf "%q" .Path}}
 {{.PathReplacements}}
             // build URL and query params
             u := url.URL{Path: pathWithParams}
@@ -37,7 +37,8 @@ func New{{.GoName}}Cmd() *cobra.Command {
             }
 
 {{.HeaderHandling}}
-
+{{.HeaderBuild}}
+{{.CookieBuild}}
 {{.AuthCode}}
 
 			if Debug {
@@ -79,7 +80,7 @@ import (
 func New{{.Tag}}Cmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "{{.Use}}",
-		Short: "Commands related to {{.TagOriginal}}",
+		Short: {{printf "%q" (print "Commands related to " .TagOriginal)}},
 	}
 }
 `
@@ -90,14 +91,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// AppName names the binary, its config folder (~/.<AppName>) and its env var prefix.
+const AppName = {{printf "%q" .AppName}}
+
 var Debug bool
 var Env string
 var Output string
 
 func NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "{{.ModuleName}}",
-		Short: "{{.ModuleName}} is a command-line tool to interact with the API",
+		Use:   AppName,
+		// Runtime failures (HTTP errors, network errors) shouldn't dump the usage text,
+		// and main's cobra.CheckErr already prints the error once.
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Short: AppName + " is a command-line tool to interact with the API",
 		CompletionOptions: cobra.CompletionOptions{
 			DisableDefaultCmd: false,
 			HiddenDefaultCmd:  false,
@@ -158,6 +166,16 @@ func GetBodyReader(body string) (io.Reader, error) {
 	return bodyReader, nil
 }
 
+// writeJSON prints v as indented JSON without HTML-escaping (& stays &).
+func writeJSON(v interface{}) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// ResponsePrint writes the response body to stdout. Non-2xx responses still print their
+// body, then return an error so the CLI exits non-zero and scripts can detect failure.
 func ResponsePrint(resp *http.Response, target interface{}, format string) error {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -165,84 +183,89 @@ func ResponsePrint(resp *http.Response, target interface{}, format string) error
 		return err
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		fmt.Println("Request failed:")
-		fmt.Printf("%-15s: %s\n", "Error", resp.Status)
-		fmt.Printf("%-15s: %s\n", "URL", resp.Request.URL.String())
-		fmt.Printf("%-15s: %s\n", "METHOD", resp.Request.Method)
-		fmt.Println("----------------")
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if !ok {
+		fmt.Fprintf(os.Stderr, "Request failed: %s %s -> %s\n", resp.Request.Method, resp.Request.URL, resp.Status)
 	}
 
-	if strings.Contains(resp.Header.Get("Content-Type"), "json") {
-		if target != nil {
-			if err := json.Unmarshal(body, target); err != nil {
-				return err
-			}
-			if format == "table" {
+	if len(bytes.TrimSpace(body)) == 0 {
+		// e.g. 204 No Content
+	} else if strings.Contains(resp.Header.Get("Content-Type"), "json") {
+		if target != nil && ok && json.Unmarshal(body, target) == nil {
+			switch format {
+			case "table":
 				TablePrint(target)
-				return nil
-			}
-			if format == "csv" {
+			case "csv":
 				CSVPrint(target)
-				return nil
+			default:
+				if err := writeJSON(target); err != nil {
+					return err
+				}
 			}
-
-			prettyJSON, err := json.MarshalIndent(target, "", "  ")
-			if err != nil {
-				return err
-			}
-			fmt.Println("Response body:\n" + string(prettyJSON))
 		} else {
-			var pretty interface{}
-			if err := json.Unmarshal(body, &pretty); err != nil {
-				return err
+			var generic interface{}
+			if json.Unmarshal(body, &generic) == nil {
+				if err := writeJSON(generic); err != nil {
+					return err
+				}
+			} else {
+				fmt.Println(string(body))
 			}
-			prettyJSON, err := json.MarshalIndent(pretty, "", "  ")
-			if err != nil {
-				return err
-			}
-			fmt.Println("Response body:\n" + string(prettyJSON))
 		}
 	} else {
-		fmt.Println("Response body:\n" + string(body))
+		fmt.Println(string(body))
+	}
+
+	if !ok {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
 
-func DebugPrintRequest(req *http.Request, bodyReader *io.Reader) error {
-	fmt.Println("---DEBUG INFO---")
-	fmt.Printf("%-15s: %s\n", "Request Method", req.Method)
-	fmt.Printf("%-15s: %s\n", "URL", req.URL.String())
-	fmt.Printf("%-15s: %v\n", "Headers", req.Header)
-	if bodyReader != nil && *bodyReader != nil {
-		data, err := io.ReadAll(*bodyReader)
-		if err != nil {
-			fmt.Println("----------------")
-			return err
+// DebugPrintRequest prints the outgoing request to stderr. It reads a copy of the body via
+// req.GetBody, so the body that is actually sent is left intact.
+func DebugPrintRequest(req *http.Request, _ *io.Reader) error {
+	w := os.Stderr
+	fmt.Fprintln(w, "---DEBUG INFO---")
+	fmt.Fprintf(w, "%-15s: %s\n", "Request Method", req.Method)
+	fmt.Fprintf(w, "%-15s: %s\n", "URL", req.URL.String())
+	for k, v := range req.Header {
+		val := strings.Join(v, ", ")
+		if strings.EqualFold(k, "Authorization") || strings.Contains(strings.ToLower(k), "key") {
+			val = "(redacted)"
 		}
-
-		var parsed interface{}
-		if json.Unmarshal(data, &parsed) == nil {
-			prettyDebugJSON, err := json.MarshalIndent(parsed, "", "  ")
-			if err != nil {
-				fmt.Println("----------------")
-				return err
-			}
-			fmt.Printf("%-15s: %s\n", "Request Body", string(prettyDebugJSON))
-		} else {
-			fmt.Printf("%-15s: %s\n", "Request Body", string(data))
-		}
-		*bodyReader = bytes.NewReader(data) // reset bodyReader
-	} else {
-		fmt.Printf("%-15s: %s\n", "Request Body", "(empty)")
+		fmt.Fprintf(w, "%-15s: %s: %s\n", "Header", k, val)
 	}
-	fmt.Println("----------------")
+	if req.GetBody == nil {
+		fmt.Fprintf(w, "%-15s: %s\n", "Request Body", "(empty)")
+		fmt.Fprintln(w, "----------------")
+		return nil
+	}
+	rc, err := req.GetBody()
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		return err
+	}
+	var parsed interface{}
+	if json.Unmarshal(data, &parsed) == nil {
+		pretty, _ := json.MarshalIndent(parsed, "", "  ")
+		data = pretty
+	}
+	fmt.Fprintf(w, "%-15s: %s\n", "Request Body", string(data))
+	fmt.Fprintln(w, "----------------")
 	return nil
 }
 
-func CheckBody(body string, bodyObj map[string]interface{}, bodyReader *io.Reader) error {
+func CheckBody(body string, bodyObj map[string]interface{}, bodyReader *io.Reader, required bool) error {
 	if body == "" && len(bodyObj) <= 0 {
-		return fmt.Errorf("request body is required (use either --body or body flags!!!)")
+		if !required {
+			return nil
+		}
+		return fmt.Errorf("a request body is required: use --body or the --body-* flags")
 	}
 	if body == "" && len(bodyObj) > 0 {
 		data, err := json.Marshal(bodyObj)

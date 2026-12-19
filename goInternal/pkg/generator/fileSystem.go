@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sort"
 )
 
 func createFolders(outputDir string) error {
@@ -41,10 +41,16 @@ require (
 
 func writeMain(outputDir string, moduleName string, tagToCmds map[string][]CommandInfo) error {
 	cmdsInit := ""
-	for tag, cmds := range tagToCmds {
+	tags := make([]string, 0, len(tagToCmds))
+	for tag := range tagToCmds {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	for _, tag := range tags {
+		cmds := tagToCmds[tag]
 		sanitizedTagGo := sanitizeTagName(tag)
 		sanitizedTagCLI := sanitizeTagCLIName(tag)
-		tagVar := strings.ToLower(sanitizedTagGo) + "Tag"
+		tagVar := "tag" + sanitizedTagGo // a prefix keeps tags like "2FA" valid identifiers
 		cmdsInit += fmt.Sprintf("\t%s := cmd.New%sCmd()\n", tagVar, sanitizedTagGo)
 		cmdsInit += fmt.Sprintf("\t%s.Use = \"%s\"\n", tagVar, sanitizedTagCLI)
 		cmdsInit += fmt.Sprintf("\trootCmd.AddCommand(%s)\n", tagVar)

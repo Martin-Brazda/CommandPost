@@ -26,6 +26,10 @@ export function GenerateCLIModal({ isOpen, onClose, onGenerate, onSelectDir, spe
     };
 
     const handleGenerate = async () => {
+        if (!specPath) {
+            setError("Load an OpenAPI spec in the sidebar first; the CLI is generated from it.");
+            return;
+        }
         if (!moduleName || !outputDir) {
             setError("Module name and output directory are required");
             return;

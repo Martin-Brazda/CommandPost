@@ -3,6 +3,7 @@ package oauth
 type ExchangeCodeForTokenParams struct {
 	tokenEndpoint string
 	clientID      string
+	clientSecret  string
 	redirectURI   string
 	code          string
 	codeVerifier  string

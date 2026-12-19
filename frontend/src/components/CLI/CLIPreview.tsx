@@ -1,4 +1,5 @@
-import { Copy, Terminal } from "lucide-react";
+import { useState } from "react";
+import { Copy, Check, Terminal } from "lucide-react";
 import { AuthConfig, KeyValueItem } from "../../types";
 
 interface CLIPreviewProps {
@@ -23,7 +24,9 @@ export function CLIPreview({ method, path, headers, params, auth, body, onShowGe
         // Convert path to CLI args (simplified logic)
         // e.g., /users/123 -> users get --id 123? Or users 123?
         // Let's assume resource-based: /users -> users
-        const parts = path.split('/').filter(p => p && !p.startsWith('{'));
+        // Only the path matters for command names: drop scheme, host and query.
+        const pathOnly = path.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').split('?')[0];
+        const parts = pathOnly.split('/').filter(p => p && !p.startsWith('{'));
         if (parts.length > 0) {
             cmd += ` ${parts.join(' ')}`;
         }
@@ -74,8 +77,15 @@ export function CLIPreview({ method, path, headers, params, auth, body, onShowGe
 
     const command = generateCommand();
 
-    const copyToClipboard = () => {
-        navigator.clipboard.writeText(command);
+    const [copied, setCopied] = useState(false);
+    const copyToClipboard = async () => {
+        try {
+            await navigator.clipboard.writeText(command);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch (err) {
+            console.error("Copy failed:", err);
+        }
     };
 
     return (
@@ -85,8 +95,8 @@ export function CLIPreview({ method, path, headers, params, auth, body, onShowGe
                     <Terminal size={14} />
                     <span>Generated CLI Preview</span>
                 </div>
-                <button className="btn-icon" onClick={copyToClipboard} title="Copy to clipboard">
-                    <Copy size={14} />
+                <button className="btn-icon" onClick={copyToClipboard} title="Copy to clipboard" aria-label="Copy command">
+                    {copied ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
                 </button>
             </div>
             <div className="cli-code">

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -55,9 +56,7 @@ func writeEndpointCmd(outputDir string, moduleName string, goName string, cliNam
 	buildPathParams(*op, &varDecls, &flagsSetup, &pathReplacements, &queryBuild, &headerBuild, &cookieBuild, &validationBuild, imports)
 
 	var importList []string
-	for imp := range imports {
-		importList = append(importList, imp)
-	}
+	importList = sortedKeys(imports)
 
 	writePkgUtil(outputDir)
 
@@ -68,7 +67,7 @@ func writeEndpointCmd(outputDir string, moduleName string, goName string, cliNam
 		ModuleName:       moduleName,
 		Path:             path,
 		OutputDir:        outputDir,
-		Short:            op.Summary,
+		Short:            shortHelp(op, method, path),
 		VarDecls:         varDecls.String(),
 		PathReplacements: pathReplacements.String(),
 		QueryBuild:       queryBuild.String(),
@@ -281,7 +280,12 @@ func findScheme(security *openapi3.SecurityRequirements, schemes map[string]Auth
 	if security != nil {
 		found := false
 		for _, req := range *security {
+			names := make([]string, 0, len(req))
 			for name := range req {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
 				if s, ok := schemes[name]; ok {
 					selectedScheme = &s
 					found = true
@@ -295,12 +299,8 @@ func findScheme(security *openapi3.SecurityRequirements, schemes map[string]Auth
 	}
 
 	if selectedScheme != nil {
-		// e.g. "PetstoreAuth"
-		fieldName := selectedScheme.Name
-		if len(fieldName) > 0 {
-			fieldName = strings.ToUpper(fieldName[:1]) + fieldName[1:]
-		}
-		fieldName += "Auth"
+		// e.g. "PetstoreAuth"; must match the field writeConfig declares.
+		fieldName, _ := authFieldName(selectedScheme.Name)
 
 		if selectedScheme.Type == "http" && selectedScheme.Scheme == "bearer" {
 			authCode = fmt.Sprintf(`
@@ -329,4 +329,16 @@ func findScheme(security *openapi3.SecurityRequirements, schemes map[string]Auth
 		}
 	}
 	return authCode
+}
+
+// shortHelp is the one-line help for a command: the summary, else the description's first line,
+// else "METHOD /path" so no command is listed without any text.
+func shortHelp(op *openapi3.Operation, method, path string) string {
+	if t := strings.TrimSpace(op.Summary); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(op.Description); t != "" {
+		return strings.SplitN(t, "\n", 2)[0]
+	}
+	return strings.ToUpper(method) + " " + path
 }
